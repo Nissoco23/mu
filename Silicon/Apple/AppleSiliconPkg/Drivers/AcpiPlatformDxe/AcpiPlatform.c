@@ -4484,10 +4484,13 @@ AcpiPlatformEntryPoint (
   UINT32                         FvStatus;
   UINTN                          TableSize;
   UINTN                          Size;
+  UINT32                         Signature;
+  BOOLEAN                        BoardFadtInstalled;
 
-  Instance     = 0;
-  CurrentTable = NULL;
-  TableHandle  = 0;
+  Instance           = 0;
+  CurrentTable       = NULL;
+  TableHandle        = 0;
+  BoardFadtInstalled = FALSE;
 
   DEBUG((DEBUG_ERROR, "%a: AcpiPlatform driver started\n", __FUNCTION__));
 
@@ -4534,6 +4537,7 @@ AcpiPlatformEntryPoint (
 
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
       ASSERT (Size >= TableSize);
+      Signature = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature;
 
       //
       // Checksum ACPI table
@@ -4557,6 +4561,14 @@ AcpiPlatformEntryPoint (
 
       if (EFI_ERROR (Status)) {
         return EFI_ABORTED;
+      }
+
+      //
+      // A board that carries its own FADT keeps it: the device-family loop
+      // below skips the family FADT when this is set.
+      //
+      if (Signature == EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE) {
+        BoardFadtInstalled = TRUE;
       }
 
       //
@@ -4725,6 +4737,15 @@ AcpiPlatformEntryPoint (
   }
 
   //
+  // Each storage file's RAW sections are numbered from 0. Without this reset
+  // the family loop starts at the SoC file's table count and never reads the
+  // family FADT.
+  //
+  Instance     = 0;
+  CurrentTable = NULL;
+  TableHandle  = 0;
+
+  //
   // Read tables from the storage file.
   //
   while (Status == EFI_SUCCESS) {
@@ -4738,6 +4759,23 @@ AcpiPlatformEntryPoint (
                       &FvStatus
                       );
     if (!EFI_ERROR (Status)) {
+      //
+      // A board FADT installed by the device-specific loop wins over the
+      // family FADT. Installing both would make AcpiTableDxe refuse the second
+      // with EFI_ACCESS_DENIED, and this loop would then return EFI_ABORTED
+      // before the storage table.
+      //
+      if (BoardFadtInstalled &&
+          (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+           EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE))
+      {
+        DEBUG ((DEBUG_INFO, "%a: board FADT installed; skipping the device-family FADT\n", __FUNCTION__));
+        gBS->FreePool (CurrentTable);
+        CurrentTable = NULL;
+        Instance++;
+        continue;
+      }
+
       //
       // Add the table
       //
