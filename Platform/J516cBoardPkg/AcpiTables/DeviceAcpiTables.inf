@@ -16,6 +16,7 @@
   DBG2.aslc
   DSDT.asl
   FADT.aslc
+  GPUF.asl
   MTP.asl
   SMCG.asl
 

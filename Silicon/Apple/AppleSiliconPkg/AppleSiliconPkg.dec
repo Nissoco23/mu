@@ -107,6 +107,7 @@
   # UART MMIO.  This is useful while bringing up a SoC whose resident m1n1 does
   # not yet trap the guest UART aperture safely.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartMmioEnabled|TRUE|BOOLEAN|0x00004725
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|FALSE|BOOLEAN|0x00004790
 
   # Stack stuff (128k stack by default)
   #Fallback stack base in case ModuleEntryPoint setup won't work.

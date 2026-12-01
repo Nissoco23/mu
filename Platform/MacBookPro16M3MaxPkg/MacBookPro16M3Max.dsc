@@ -102,9 +102,8 @@
   # Turn this on only for a boot whose purpose is to test interrupt delivery,
   # and expect to lose the display if the answer is no.
   DEFINE NTASI_ENABLE_DISPLAY_INTERRUPTS = 0
-  # Publish NTAS0070 from AcpiPlatformDxe so its _CRS can include the live,
-  # boot-specific framebuffer interval. A static ASL table cannot express it.
-  DEFINE NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION = 1
+  # Publish NTAS0070 only on legacy J414s builds; J516c uses unified AURA6031 (GPUF.asl).
+  DEFINE NTASI_ENABLE_DISPLAY_ACPI_PUBLICATION = 0
   # WinPE deploy-verdict echo (BootRamdiskHelperDxe). OFF by default: it adds a
   # participant to the ReadyToBoot event group and opens every attached FAT
   # volume microseconds before the OS loader starts, on a machine whose boot disk
@@ -189,6 +188,9 @@
   # Aura traps uart0 (0x391200000) and forwards it to the secondary USB CDC
   # serial endpoint, so DebugLib and SerialDxe can use Apple UART MMIO safely.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartMmioEnabled|TRUE
+  # Admit unified GPU+Display device AURA6031 (GPUF.asl) when Aura sets
+  # /chosen/aura,windows-unified-display-v1 = 1.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|TRUE
 
 [Components.common]
 

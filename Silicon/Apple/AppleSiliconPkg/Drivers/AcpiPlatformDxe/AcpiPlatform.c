@@ -48,6 +48,7 @@
 //
 #include <Drivers/AppleAnsPmgrDomain.h>
 #include <Drivers/NtasiMemoryMapDump.h>
+#include "AuraJ516cGpuDevice.h"
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 #define APPLE_ANS_ACPI_OEM_TABLE_ID  "APPLEANS"
@@ -4588,7 +4589,8 @@ AcpiPlatformEntryPoint (
       ASSERT (Size >= TableSize);
       Signature = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature;
 
-      if (!AppleMtpTableAdmitted ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, TableSize)) {
+      if (!AppleMtpTableAdmitted ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, TableSize) ||
+          !AppleJ516cGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, TableSize)) {
         gBS->FreePool (CurrentTable);
         Instance++;
         CurrentTable = NULL;

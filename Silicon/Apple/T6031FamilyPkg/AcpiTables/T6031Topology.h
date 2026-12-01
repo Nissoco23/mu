@@ -144,10 +144,10 @@
 #define T6031_J516C_AIC_LINE_USB2    1418U   // /arm-io/usb-drd2, interrupts[0]
 
 #define T6031_J516C_GSIV_DCP          993U
-#define T6031_J516C_AIC_LINE_DCP     1030U   // /arm-io/dcp
+#define T6031_J516C_AIC_LINE_DCP     1032U   // /arm-io/dcp recv-not-empty
 
 #define T6031_J516C_GSIV_GFX          992U
-#define T6031_J516C_AIC_LINE_GFX     1244U   // /arm-io/gfx-asc
+#define T6031_J516C_AIC_LINE_GFX     1246U   // /arm-io/gfx-asc recv-not-empty
 
 #define T6031_J516C_GSIV_UART0        991U
 #define T6031_J516C_AIC_LINE_UART0   1303U   // /arm-io/uart0
