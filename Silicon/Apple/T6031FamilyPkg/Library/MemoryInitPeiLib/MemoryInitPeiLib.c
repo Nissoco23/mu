@@ -20,6 +20,7 @@
 
 #include <Library/ArmMmuLib.h>
 #include <Library/ArmPlatformLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/HobLib.h>
 #include <Library/MemoryAllocationLib.h>
@@ -352,11 +353,46 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
 
   //
   // MTP carveout, 2 MiB: [1 MiB firmware staging | 1 MiB RTKit grant pool].
-  // The first MiB backs J516cBoardPkg MTP0's 4th _CRS memory resource (bus
-  // 0x1800000 via dart-mtp stream 1); the second MiB keeps the preboot RTKit
-  // buffer pool out of UEFI and Windows allocations.
+  // Placed at 0x10100000000 (DRAM + 4 GiB) so it never overlaps Mu FD or an
+  // appended WinPE ramdisk at guest_base (~0x1001ee50000). The first MiB backs
+  // J516cBoardPkg MTP0's 4th _CRS memory resource (bus 0x1800000 via dart-mtp
+  // stream 1); the second MiB keeps the preboot RTKit buffer pool out of UEFI
+  // and Windows allocations. Reserve when /chosen/aura,windows-mtp-disabled is
+  // 0 or absent; skip when explicitly 1.
   //
-  ReserveMemoryRegion (0x10020000000ULL, 0x200000);
+  {
+    dt_node_t  *ChosenNode = dt_get ("/chosen");
+    BOOLEAN    ReserveMtp  = TRUE;
+
+    if (ChosenNode != NULL) {
+      size_t      PropLen  = 0;
+      CONST VOID  *PropPtr = dt_node_prop (ChosenNode, "aura,windows-mtp-disabled", &PropLen);
+
+      if (PropPtr != NULL) {
+        UINT32  Disabled = 1;
+
+        if (PropLen != sizeof (Disabled)) {
+          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: malformed aura,windows-mtp-disabled (len=%lu)\n", (UINT64)PropLen));
+          return EFI_COMPROMISED_DATA;
+        }
+
+        CopyMem (&Disabled, PropPtr, sizeof (Disabled));
+        if (Disabled == 1) {
+          ReserveMtp = FALSE;
+        } else if (Disabled != 0) {
+          DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: invalid aura,windows-mtp-disabled (%u)\n", Disabled));
+          return EFI_COMPROMISED_DATA;
+        }
+      }
+    }
+
+    if (ReserveMtp) {
+      ReserveMemoryRegion (0x10100000000ULL, 0x200000);
+      DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved J516c MTP carveout at 0x10100000000 (0x200000 bytes)\n"));
+    } else {
+      DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: MTP disabled by Aura; skipping MTP carveout\n"));
+    }
+  }
 
   //reserve secondary stacks carveouts passed into cpm-impl-reg
   for(int i = 0; i < PcdGet32(PcdCoreCount); i++){

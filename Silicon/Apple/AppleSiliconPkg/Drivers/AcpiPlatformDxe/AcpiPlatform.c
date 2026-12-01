@@ -4456,6 +4456,55 @@ AppleAcpiTrimMadtToAdt (
 //   return EFI_UNSUPPORTED;
 // }
 
+STATIC
+BOOLEAN
+AppleMtpTableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  dt_node_t   *ChosenNode;
+  CONST VOID  *Property;
+  size_t      Length;
+  UINT32      Disabled;
+
+  if (Size < sizeof (*Table)) {
+    return FALSE;
+  }
+
+  if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+      ((CompareMem (&Table->OemTableId, "J516MTP", 7) != 0) &&
+       (CompareMem (&Table->OemTableId, "J813MTP", 7) != 0)))
+  {
+    return TRUE;
+  }
+
+  ChosenNode = dt_get ("/chosen");
+  if (ChosenNode == NULL) {
+    return TRUE;
+  }
+
+  Length   = 0;
+  Property = dt_node_prop (ChosenNode, "aura,windows-mtp-disabled", &Length);
+  if (Property == NULL) {
+    return TRUE;
+  }
+
+  if (Length != sizeof (Disabled)) {
+    DEBUG ((DEBUG_ERROR, "Aura MTP: malformed handoff policy; MTP0 withheld\n"));
+    return FALSE;
+  }
+
+  CopyMem (&Disabled, Property, sizeof (Disabled));
+  if (Disabled != 0) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura MTP: handoff unavailable (%u); MTP0 withheld\n", Disabled));
+    return FALSE;
+  }
+
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura MTP: prepared handoff; publishing MTP0\n"));
+  return TRUE;
+}
+
 /**
   Entrypoint of Acpi Platform driver.
 
@@ -4538,6 +4587,13 @@ AcpiPlatformEntryPoint (
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
       ASSERT (Size >= TableSize);
       Signature = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature;
+
+      if (!AppleMtpTableAdmitted ((CONST EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, TableSize)) {
+        gBS->FreePool (CurrentTable);
+        Instance++;
+        CurrentTable = NULL;
+        continue;
+      }
 
       //
       // Checksum ACPI table

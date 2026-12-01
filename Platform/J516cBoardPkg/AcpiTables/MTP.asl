@@ -43,7 +43,7 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J516MTP", 0x00000001)
             //   1: remote FIFO-1 configuration window
             //   2: remote FIFO-1 data window
             //   3: multitouch firmware staging window (DART bus 0x1800000,
-            //      backed by reserved CPU carveout 0x10020000000, 1 MiB)
+            //      backed by reserved CPU carveout 0x10100000000, 1 MiB)
             //   4: physical AIC line 676 (identity mapped)
             //
             Name (_CRS, ResourceTemplate ()
@@ -97,7 +97,7 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J516MTP", 0x00000001)
                     0x0000000000000000,
                     0x0000000001800000,
                     0x00000000018FFFFF,
-                    0x000001001E800000,
+                    0x00000100FE800000,
                     0x0000000000100000
                     )
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
@@ -125,7 +125,7 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J516MTP", 0x00000001)
                     Package () { "ntasp,mtp-stm-reset-gpio", 26 },
                     Package () { "ntasp,mtp-firmware-name", "apple/tpmtfw-j516c.bin" },
                     Package () { "ntasp,mtp-fw-staging-dva", 0x0000000001800000 },
-                    Package () { "ntasp,mtp-fw-staging-phys", 0x0000010020000000 },
+                    Package () { "ntasp,mtp-fw-staging-phys", 0x0000010100000000 },
                     Package () { "ntasp,mtp-fw-staging-size", 0x100000 },
                     Package () { "ntasp,preboot-owner", "m1n1" },
                     Package () { "ntasp,preboot-handoff-required", One }

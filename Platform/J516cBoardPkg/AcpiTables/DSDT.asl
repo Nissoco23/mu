@@ -28,6 +28,8 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J516c", 0x6031)
         // XHC0 -- /arm-io/usb-drd0 (Type-C port 1, left-rear).
         //   ADT reg[0] = 0x702280000, size = 0x11800
         //   ADT interrupts[0] = 1362 -> published GSIV 997 via CSRT ALI2 & Aura
+        // Kept disabled (_STA = 0) while Aura runs with usb=disabled so
+        // USBXHCI does not probe an unpowered/unhanded-off controller.
         //
         Device (XHC0)
         {
@@ -62,7 +64,7 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J516c", 0x6031)
 
             Method (_STA)
             {
-                Return (0xF)
+                Return (0x0)
             }
         }
 
