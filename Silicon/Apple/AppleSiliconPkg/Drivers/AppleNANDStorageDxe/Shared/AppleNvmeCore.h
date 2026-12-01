@@ -168,6 +168,7 @@ struct ntasi_ans_hw {
 
 extern const struct ntasi_ans_hw ntasi_ans_hw_t8015;
 extern const struct ntasi_ans_hw ntasi_ans_hw_t8103;
+extern const struct ntasi_ans_hw ntasi_ans_hw_t603x;
 extern const struct ntasi_ans_hw ntasi_ans_hw_t604x;
 extern const struct ntasi_ans_hw ntasi_ans_hw_t8142;
 

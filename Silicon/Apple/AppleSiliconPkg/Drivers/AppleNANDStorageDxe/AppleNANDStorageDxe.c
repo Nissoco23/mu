@@ -2928,6 +2928,7 @@ DiscoverHardware (
   UINTN      PropertySize;
   UINT32     *VersionProperty;
   BOOLEAN    Legacy;
+  BOOLEAN    T603x;
   BOOLEAN    T8142;
   BOOLEAN    T604x;
   BOOLEAN    SecureQueueMap;
@@ -2966,6 +2967,22 @@ DiscoverHardware (
   }
 
   Legacy = PropertyContains (AnsNode, "compatible", "t8015");
+#if defined (SILICON_PLATFORM) && \
+    ((SILICON_PLATFORM == 6030) || (SILICON_PLATFORM == 6031) || \
+     (SILICON_PLATFORM == 6032) || (SILICON_PLATFORM == 6034) || \
+     (SILICON_PLATFORM == 8122))
+  T603x = TRUE;
+#else
+  T603x = ((ArmIoNode != NULL) &&
+           (PropertyContains (ArmIoNode, "compatible", "t6030") ||
+            PropertyContains (ArmIoNode, "compatible", "t6031") ||
+            PropertyContains (ArmIoNode, "compatible", "t6032") ||
+            PropertyContains (ArmIoNode, "compatible", "t6034") ||
+            PropertyContains (ArmIoNode, "compatible", "t8122"))) ||
+          ((RootNode != NULL) &&
+           (PropertyContains (RootNode, "compatible", "j514") ||
+            PropertyContains (RootNode, "compatible", "j516")));
+#endif
 #if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8142)
   // The J813 ADT identifies /arm-io/ans only as iop,ascwrap-v6, and the
   // AppleDTLib path walker historically does not resolve "/" to the root
@@ -3081,12 +3098,13 @@ DiscoverHardware (
   Device->MailboxBase = Device->CpuBase + APPLE_ANS_MAILBOX_OFFSET;
   Device->NvmeHw      = Legacy ? &ntasi_ans_hw_t8015 :
                         (T604x ? &ntasi_ans_hw_t604x :
-                         (T8142 ? &ntasi_ans_hw_t8142 : &ntasi_ans_hw_t8103));
+                         (T8142 ? &ntasi_ans_hw_t8142 :
+                          (T603x ? &ntasi_ans_hw_t603x : &ntasi_ans_hw_t8103)));
   *AscHw              = Legacy ? &ntasi_asc_hw_t8015 : &ntasi_asc_hw_v4;
 
   ANS_DEBUG ((
     DEBUG_INFO,
-    "AppleANS: cpu=%Lx/%Lx mailbox=%lx nvme=%Lx/%Lx standard=%Lx/%Lx secure=%d sart=%Lx/%Lx legacy=%d t604x=%d t8142=%d sartv%d\n",
+    "AppleANS: cpu=%Lx/%Lx mailbox=%lx nvme=%Lx/%Lx standard=%Lx/%Lx secure=%d sart=%Lx/%Lx legacy=%d t603x=%d t604x=%d t8142=%d sartv%d\n",
     CpuBase,
     CpuSize,
     Device->MailboxBase,
@@ -3098,6 +3116,7 @@ DiscoverHardware (
     SartBase,
     SartSize,
     Legacy,
+    T603x,
     T604x,
     T8142,
     SartVersion
