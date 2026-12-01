@@ -361,6 +361,7 @@ STATIC CONST APPLE_CHIP_NAME_MAP mAppleChipNames[] = {
   { 0x6020, "Apple M2 Pro"   },
   { 0x6021, "Apple M2 Max"   },
   { 0x6022, "Apple M2 Ultra" },
+  { 0x6031, "Apple M3 Max"   },
 };
 
 /**
@@ -1079,6 +1080,7 @@ VOID MemDevInfoUpdateSmbiosType17(VOID)
     case 0x6020:
     case 0x6021:
     case 0x6022:
+    case 0x6031:
       mMemDevInfoType17.MemoryType = MemoryTypeLpddr5;
       mMemDevInfoType17.Speed      = 6400;
       break;

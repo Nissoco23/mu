@@ -1,41 +1,192 @@
-/**
- * Core System Resource Table for the Apple T6031, T6034 family.
- *
- * WHY THIS IS EMPTY
- *
- * Apple platforms implement two core system resources that are not architected:
- * the interrupt controller and the IOMMU. The CSRT is how firmware tells
- * Windows they are there, and it is what Windows' AIC HAL extension binds to.
- *
- * It is empty because the AIC payload cannot be derived. The device tree gives
- * the controller's base address (T6031_AIC_BASE, 0x292400000) and its
- * compatible string ("apple,t6031-aic3", i.e. AICv3) and stops there. Everything
- * else the table has to carry -- the IRQ count, the maximum IRQ, the die count,
- * and the EXTINTRCFG / INTMASKSET / INTMASKCLEAR strides -- is read off the
- * controller's own CAP0 and MAXNUMIRQ registers and out of the live ADT. Linux
- * does this at runtime and so does m1n1, which prints the whole geometry in one
- * line during boot:
- *
- *   AIC3 with 1/2 dies, 2400/4096 IRQs, reg_size:40004, config:10000,
- *   extintrcfg_stride:04a00, intmaskset_stride:04a00, intmaskclear_stride:04a00
- *
- * Transcribing that line from a machine in this family, plus the GSIV alias
- * pairs, is what completes this table. T6031FamilyPkg/AcpiTables/CSRT.aslc is
- * the worked example and T6031J813Topology.h documents each field.
- *
- * The strides in particular must be copied, never recomputed: m1n1 derives a
- * fallback from the register layout and the ADT then overrides it, and the two
- * differ by 0x200 per die. That is harmless on a one-die part, which is exactly
- * what would let the mistake survive review and bite on a two-die one.
- *
- * WHAT WORKS WITHOUT IT
- *
- * Everything except Windows' interrupt handling. UEFI drives AIC through
- * AppleAicDxe, which reads the controller directly and already handles v1, v2
- * and v3 from one code path, so firmware boots and the machine is usable over
- * serial and framebuffer. T810XFamilyPkg has shipped this same stub since the
- * beginning.
- *
+/*
  * Copyright (c) 2026 Aurora Silicon
- * SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
  */
+
+/** @file
+  T6031 / J516c (MacBook Pro 16-inch, M3 Max) native AIC3 Core System Resource
+  Table.
+
+  Project Mu representation of the versioned, pointer-free ABI in
+  AuroraSilicon/drivers/AppleAic/aic3_csrt.h.  Byte-for-byte identical to the
+  "t6031-j516c" fixture emitted by drivers/AppleAic/emit_aic3_csrt.c.
+
+  SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
+**/
+
+#include <Base.h>
+#include <IndustryStandard/Acpi.h>
+
+#include "T6031Topology.h"
+
+//
+// Published GSIVs must sit inside Windows ARM64 PnP arbiter [32, 1024), while
+// physical lines being aliased must be >= 1024 (otherwise identity mapping
+// suffices, as for dockchannel-mtp line 676).
+//
+STATIC_ASSERT (
+  T6031_J516C_GSIV_ANS   >= 32 && T6031_J516C_GSIV_ANS   < 1024 &&
+  T6031_J516C_GSIV_USB0  >= 32 && T6031_J516C_GSIV_USB0  < 1024 &&
+  T6031_J516C_GSIV_USB1  >= 32 && T6031_J516C_GSIV_USB1  < 1024 &&
+  T6031_J516C_GSIV_USB2  >= 32 && T6031_J516C_GSIV_USB2  < 1024 &&
+  T6031_J516C_GSIV_DCP   >= 32 && T6031_J516C_GSIV_DCP   < 1024 &&
+  T6031_J516C_GSIV_GFX   >= 32 && T6031_J516C_GSIV_GFX   < 1024 &&
+  T6031_J516C_GSIV_UART0 >= 32 && T6031_J516C_GSIV_UART0 < 1024 &&
+  T6031_J516C_AIC_LINE_MTP >= 32 && T6031_J516C_AIC_LINE_MTP < 1020,
+  "published GSIV out of [32, 1024) or MTP line unexpectedly >= 1020"
+  );
+
+STATIC_ASSERT (
+  T6031_J516C_AIC_LINE_ANS   >= 1024 &&
+  T6031_J516C_AIC_LINE_USB0  >= 1024 &&
+  T6031_J516C_AIC_LINE_USB1  >= 1024 &&
+  T6031_J516C_AIC_LINE_USB2  >= 1024 &&
+  T6031_J516C_AIC_LINE_DCP   >= 1024 &&
+  T6031_J516C_AIC_LINE_GFX   >= 1024 &&
+  T6031_J516C_AIC_LINE_UART0 >= 1024,
+  "aliasing a physical AIC line that did not exceed the 1024 GIC ceiling"
+  );
+
+STATIC_ASSERT (
+  T6031_J516C_GSIV_UART0 < T6031_J516C_GSIV_GFX &&
+  T6031_J516C_GSIV_GFX   < T6031_J516C_GSIV_DCP &&
+  T6031_J516C_GSIV_DCP   < T6031_J516C_GSIV_USB2 &&
+  T6031_J516C_GSIV_USB2  < T6031_J516C_GSIV_USB1 &&
+  T6031_J516C_GSIV_USB1  < T6031_J516C_GSIV_ANS &&
+  T6031_J516C_GSIV_ANS   < T6031_J516C_GSIV_USB0,
+  "published GSIVs must be strictly distinct"
+  );
+
+//
+// Aliased physical lines must stay below Aura's timer SWIRQ block [2400, 2528).
+//
+STATIC_ASSERT (
+  T6031_AIC3_AURA_SWIRQ_BASE == 2400 && T6031_AIC3_AURA_SWIRQ_LIMIT == 2528,
+  "Aura timer SWIRQ block mismatch with T6031 AIC3 nr_irq"
+  );
+
+STATIC_ASSERT (
+  T6031_J516C_AIC_LINE_ANS   < T6031_AIC3_AURA_SWIRQ_BASE &&
+  T6031_J516C_AIC_LINE_USB0  < T6031_AIC3_AURA_SWIRQ_BASE &&
+  T6031_J516C_AIC_LINE_USB1  < T6031_AIC3_AURA_SWIRQ_BASE &&
+  T6031_J516C_AIC_LINE_USB2  < T6031_AIC3_AURA_SWIRQ_BASE &&
+  T6031_J516C_AIC_LINE_DCP   < T6031_AIC3_AURA_SWIRQ_BASE &&
+  T6031_J516C_AIC_LINE_GFX   < T6031_AIC3_AURA_SWIRQ_BASE &&
+  T6031_J516C_AIC_LINE_UART0 < T6031_AIC3_AURA_SWIRQ_BASE,
+  "an aliased physical line collides with Aura's timer SWIRQ block"
+  );
+
+STATIC_ASSERT (
+  T6031_CPU_COUNT ==
+    T6031_CLUSTER0_CORE_COUNT + T6031_CLUSTER1_CORE_COUNT + T6031_CLUSTER2_CORE_COUNT,
+  "CPU count disagrees with per-cluster core counts"
+  );
+
+STATIC_ASSERT (
+  T6031_CPU_COUNT == FixedPcdGet32 (PcdCoreCount),
+  "AIC3 payload CPU count disagrees with PcdCoreCount"
+  );
+
+STATIC_ASSERT (
+  (T6031_AIC3_MAX_IRQ % 32) == 0 && T6031_AIC3_NR_IRQ <= T6031_AIC3_MAX_IRQ &&
+  T6031_AIC3_NR_DIE <= T6031_AIC3_MAX_DIE,
+  "AIC3 IRQ/die geometry is inconsistent"
+  );
+
+STATIC_ASSERT (
+  T6031_AIC3_EVENT_BASE ==
+    T6031_AIC3_CONTROLLER_BASE + T6031_AIC3_EVENT_OFFSET,
+  "EVENT base is not controller base + ADT aic-iack-offset"
+  );
+
+//
+// Bytes generated by drivers/AppleAic/emit_aic3_csrt.c "t6031-j516c" and
+// transcribed verbatim; sha256
+// 5ddc9c90a67039aa0f3bec38a6daa56bea5b70b93a233059c832a8ba7b9fe5f7.
+//
+// Layout: 36 header + 24 group + 12 descriptor + 144 AIC3 payload + 16 ALI2
+// tail header + 7 * 8 alias entries = 288.
+//
+UINT8  Csrt[] = {
+  //
+  // ACPI header: "CSRT", length 0x00000120 = 288, revision 0, checksum 0x1e,
+  // OEM ID "NTASI ", OEM table ID "T603AIC3".
+  //
+  0x43, 0x53, 0x52, 0x54, 0x20, 0x01, 0x00, 0x00,
+  0x00, 0x1e, 0x4e, 0x54, 0x41, 0x53, 0x49, 0x20,
+  0x54, 0x36, 0x30, 0x33, 0x41, 0x49, 0x43, 0x33,
+  0x01, 0x00, 0x00, 0x00, 0x4e, 0x54, 0x41, 0x53,
+  0x01, 0x00, 0x00, 0x00,
+  //
+  // Resource group: length 0xfc = 252, vendor "APPL", subvendor "NTAS",
+  // DeviceId 0x0008, SubdeviceId 0x0001, revision 1, SharedInfoLength 0.
+  //
+  0xfc, 0x00, 0x00, 0x00,
+  0x41, 0x50, 0x50, 0x4c, 0x4e, 0x54, 0x41, 0x53,
+  0x08, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00,
+  //
+  // Resource descriptor: length 0xe4 = 228 (12 header + 144 payload + 72
+  // alias tail), type 1 (interrupt), subtype 1 (controller), UID 0.
+  //
+  0xe4, 0x00, 0x00, 0x00,
+  0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+  //
+  // AIC3 vendor payload, 144 bytes: "AIC3", length 0x90, ABI 1.0,
+  // aic_version 3, flags 1 (VALUES_RESOLVED).
+  //
+  0x41, 0x49, 0x43, 0x33, 0x90, 0x00, 0x00, 0x00,
+  0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
+  0x01, 0x00, 0x00, 0x00,
+  // chip_id 0x00006031, board_id 0x00000046 (J516c), reserved0 0.
+  0x31, 0x60, 0x00, 0x00,
+  0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  // controller_base 0x0000000292400000, controller_size 0x00000000001cc000.
+  0x00, 0x00, 0x40, 0x92, 0x02, 0x00, 0x00, 0x00,
+  0x00, 0xc0, 0x1c, 0x00, 0x00, 0x00, 0x00, 0x00,
+  // event_base 0x0000000292440000, event_size 0x0000000000004000.
+  0x00, 0x00, 0x44, 0x92, 0x02, 0x00, 0x00, 0x00,
+  0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  // event_offset 0, cap0_offset 4, maxnumirq_offset 12, config_offset 0x10000.
+  0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+  0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+  // nr_irq 2528, max_irq 4096, nr_die 1, max_die 2.
+  0xe0, 0x09, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00,
+  0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+  // extintrcfg / intmaskset / intmaskclear / hwstate strides, all 0x4a00.
+  0x00, 0x4a, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00,
+  0x00, 0x4a, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00,
+  // aic_die_offset_stride and aic_soc_offset_stride, both 0 (nr_die == 1).
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  // reserved[4]: reserved[0] == 16 (CPU count on T6031 / J516c).
+  0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  //
+  // ALI2 alias tail: signature "ALI2", version 1, reserved 0, count 7,
+  // reserved 0.
+  //
+  0x41, 0x4c, 0x49, 0x32, 0x01, 0x00, 0x00, 0x00,
+  0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  // 996 (0x3e4) -> 2366 (0x93e): ans (internal NVMe storage)
+  0xe4, 0x03, 0x00, 0x00, 0x3e, 0x09, 0x00, 0x00,
+  // 997 (0x3e5) -> 1362 (0x552): usb-drd0
+  0xe5, 0x03, 0x00, 0x00, 0x52, 0x05, 0x00, 0x00,
+  // 995 (0x3e3) -> 1390 (0x56e): usb-drd1
+  0xe3, 0x03, 0x00, 0x00, 0x6e, 0x05, 0x00, 0x00,
+  // 994 (0x3e2) -> 1418 (0x58a): usb-drd2
+  0xe2, 0x03, 0x00, 0x00, 0x8a, 0x05, 0x00, 0x00,
+  // 993 (0x3e1) -> 1030 (0x406): dcp
+  0xe1, 0x03, 0x00, 0x00, 0x06, 0x04, 0x00, 0x00,
+  // 992 (0x3e0) -> 1244 (0x4dc): gfx-asc
+  0xe0, 0x03, 0x00, 0x00, 0xdc, 0x04, 0x00, 0x00,
+  // 991 (0x3df) -> 1303 (0x517): uart0 (COM0)
+  0xdf, 0x03, 0x00, 0x00, 0x17, 0x05, 0x00, 0x00,
+};
+
+STATIC_ASSERT (sizeof (Csrt) == 288, "T6031 J516c AIC3 CSRT size");
+
+//
+// Reference the table being generated to prevent the optimizer from removing
+// the data structure from the executable.
+//
+VOID  *CONST  ReferenceAcpiTable = &Csrt;

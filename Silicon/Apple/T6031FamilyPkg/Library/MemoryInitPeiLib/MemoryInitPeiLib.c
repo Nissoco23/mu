@@ -34,11 +34,11 @@
 #include <Library/T6031FamilyVirtualMemoryMapDefines.h>
 
 //
-// T6031 uses 5 core MMIO range(s) + 1 PCIe range(s) + DRAM +
-// framebuffer + terminator = 9 descriptors, plus headroom.
-// Generated alongside the window list above -- keep the two in step.
+// T6031 uses 8 core MMIO range(s) + 1 PCIe range(s) + DRAM +
+// framebuffer + terminator = 12 descriptors, plus headroom.
+// Keep in step with T6031FamilyVirtualMemoryMapDefines.h.
 //
-#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 13
+#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 16
 
 #define DDR_ATTRIBUTES_CACHED           ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK
 #define DDR_ATTRIBUTES_UNCACHED         ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED
@@ -350,6 +350,14 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
     DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: no appended ramdisk header at FdTop 0x%lx\n", FdTop));
   }
 
+  //
+  // MTP carveout, 2 MiB: [1 MiB firmware staging | 1 MiB RTKit grant pool].
+  // The first MiB backs J516cBoardPkg MTP0's 4th _CRS memory resource (bus
+  // 0x1800000 via dart-mtp stream 1); the second MiB keeps the preboot RTKit
+  // buffer pool out of UEFI and Windows allocations.
+  //
+  ReserveMemoryRegion (0x10020000000ULL, 0x200000);
+
   //reserve secondary stacks carveouts passed into cpm-impl-reg
   for(int i = 0; i < PcdGet32(PcdCoreCount); i++){
     CHAR8 CpuNodeName[14];
@@ -466,6 +474,9 @@ VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap)
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_3_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_3_SIZE);
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_4_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_4_SIZE);
   MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_5_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_5_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_6_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_6_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_7_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_7_SIZE);
+  MAP_DEVICE_RANGE (APPLE_CORE_SYSTEM_MMIO_RANGE_8_BASE,  APPLE_CORE_SYSTEM_MMIO_RANGE_8_SIZE);
 
   //
   // PCIe: config space, then the BAR windows decoded from `ranges`. Without

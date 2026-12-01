@@ -40,7 +40,7 @@
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|17
   gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18
-  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|3
 
   #
   # Boot args and ADT pointers. These are FixedAtBuild -- unlike the memory base

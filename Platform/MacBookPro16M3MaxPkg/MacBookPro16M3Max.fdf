@@ -50,7 +50,7 @@ NumBlocks     = 0x780
 #
 # Implement the Linux kernel header layout so that the loader (m1n1) will identify
 # it as something bootable, and execute it with a FDT pointer in x0 or r2.
-0x000000000|0x000008000
+0x000000000|0x000000100
 DATA = {
   0x01, 0x00, 0x00, 0x10,                         # code0: adr x1, .
   0xff, 0x1f, 0x00, 0x14,                         # code1: b 0x8000
@@ -62,6 +62,13 @@ DATA = {
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, # res4
   0x41, 0x52, 0x4d, 0x64,                         # magic: "ARM\x64"
   0x00, 0x00, 0x00, 0x00                          # res5
+}
+
+# Host-visible ANS stage record outside the compressed FV.
+0x000000100|0x000000010
+DATA = {
+  0x41, 0x55, 0x52, 0x41, 0x4e, 0x53, 0x4e, 0x56, # "AURANSNV"
+  0x53, 0x41, 0x4e, 0x43, 0x48, 0x45, 0x43, 0x4b  # "SANCHECK"
 }
 
 0x000008000|0x001D80000
@@ -107,18 +114,18 @@ FvNameGuid         = 02e6c12f-69f7-4626-b5de-e3cfd6c0dc56
   # See AppleSiliconPkg/AppleSiliconFvMain.fdf.inc.
   #
   DEFINE PLATFORM_PKG = MacBookPro16M3MaxPkg
-  DEFINE PLATFORM_BOARD_PKG = GenericBoardPkg
+  DEFINE PLATFORM_BOARD_PKG = J516cBoardPkg
   DEFINE PLATFORM_FAMILY_PKG = MacBookProFamilyPkg
   DEFINE PLATFORM_SOC_PKG = T6031FamilyPkg
   DEFINE PLATFORM_NAND_SLOT = LATE
   DEFINE PLATFORM_ENABLE_DART = TRUE
-  DEFINE PLATFORM_ENABLE_PCI = TRUE
+  DEFINE PLATFORM_ENABLE_PCI = FALSE
   DEFINE PLATFORM_ENABLE_APPLE_PCI = FALSE
   DEFINE PLATFORM_ENABLE_GPIO = TRUE
   DEFINE PLATFORM_ENABLE_TYPEC = TRUE
-  DEFINE PLATFORM_ENABLE_MTP_HID = FALSE
-  DEFINE PLATFORM_ENABLE_SERIAL_DXE = FALSE
-  DEFINE PLATFORM_ENABLE_COLORBARS = FALSE
+  DEFINE PLATFORM_ENABLE_MTP_HID = BUILD_FLAG
+  DEFINE PLATFORM_ENABLE_SERIAL_DXE = TRUE
+  DEFINE PLATFORM_ENABLE_COLORBARS = TRUE
   DEFINE PLATFORM_ENABLE_GENERIC_ACPI = TRUE
 
   !include AppleSiliconPkg/AppleSiliconFvMain.fdf.inc

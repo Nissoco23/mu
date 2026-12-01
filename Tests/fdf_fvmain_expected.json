@@ -20,7 +20,6 @@
         "MacBookPro14MaxLate2021.fdf",
         "MacBookPro16Early2023.fdf",
         "MacBookPro16Late2021.fdf",
-        "MacBookPro16M3Max.fdf",
         "MacBookPro16M3Max14Core.fdf",
         "MacBookPro16M3Pro.fdf",
         "MacBookPro16Max2023.fdf",
@@ -108,7 +107,8 @@
       "name": "shape-1",
       "platforms": [
         "MacBookAir13M2.fdf",
-        "MacBookAir2026.fdf"
+        "MacBookAir2026.fdf",
+        "MacBookPro16M3Max.fdf"
       ],
       "modules": [
         "INF MdeModulePkg/Core/Dxe/DxeMain.inf",
