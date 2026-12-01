@@ -69,12 +69,15 @@
 #define T6031_GICR_FRAME_SIZE        0x0000000000020000ULL
 
 //
-// Architected timer GSIVs, kept in step with T6031FamilyPkg.dsc.inc.
+// Architected GIC PPIs for the Windows GTDT / startup-carrier / native AIC3
+// HAL extension contract (NTASI_GIC_GTDT_VIRTUAL_LINE == 27 in
+// HalExtAppleInterruptController.c, matching T6020J414sTopology.h).
+// Firmware DXE keeps its private logical 17/18 sources in T6031FamilyPkg.dsc.inc.
 //
-#define T6031_GTDT_SECURE_EL1_GSIV    19
-#define T6031_GTDT_NONSECURE_EL1_GSIV 17
-#define T6031_GTDT_VIRTUAL_EL1_GSIV   18
-#define T6031_GTDT_NONSECURE_EL2_GSIV 20
+#define T6031_GTDT_SECURE_EL1_GSIV    29
+#define T6031_GTDT_NONSECURE_EL1_GSIV 30
+#define T6031_GTDT_VIRTUAL_EL1_GSIV   27
+#define T6031_GTDT_NONSECURE_EL2_GSIV 26
 
 //
 // ---------------------------------------------------------------------------
