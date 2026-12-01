@@ -639,7 +639,8 @@ STATIC VOID EFIAPI AppleAicV2InterruptHandler(
          * As with those, ack the interrupts if they come but don't act on them.
          * 
          */
-        if (PcdGet32 (PcdAppleSocIdentifier) != 0x8142) {
+        if ((PcdGet32 (PcdAppleSocIdentifier) != 0x8142) &&
+            (mAicVersion != APPLE_AIC_VERSION_3)) {
             PmcStatus = AppleAicV2ReadPmcControlRegister();
             AURORA_AIC_STAGE (0x47, PmcStatus, 0, 0);
             UncorePmcStatus = AppleAicV2ReadUncorePmcControlRegister();
@@ -658,10 +659,11 @@ STATIC VOID EFIAPI AppleAicV2InterruptHandler(
                 AppleAicV2WriteUncorePmcControlRegister(UncorePmcStatus);
             }
         } else {
-            // T8142 does not expose these Apple implementation-defined PMC
-            // registers safely to EL1.  This driver has no PMC consumer yet,
-            // so probing them only traps the DXE interrupt dispatcher.
-            AURORA_AIC_STAGE (0x4D, 0x8142, 0, 0);
+            // AICv3 SoCs (T8142, T6031, etc.) do not expose Apple's
+            // implementation-defined PMC/UPMC registers safely to EL1 under
+            // the hypervisor. This driver has no PMC consumer, so probing them
+            // only traps the DXE FIQ dispatcher.
+            AURORA_AIC_STAGE (0x4D, PcdGet32 (PcdAppleSocIdentifier), 0, 0);
         }
     }
 
