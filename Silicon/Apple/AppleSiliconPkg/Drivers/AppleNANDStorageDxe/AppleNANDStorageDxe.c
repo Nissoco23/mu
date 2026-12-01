@@ -296,6 +296,7 @@ typedef struct {
   VOID                              *IoCompletions;
   VOID                              *IoTcbs;
   VOID                              *Bounce;
+  UINTN                             BounceSize;
   APPLE_ANS_PAGE_ALLOCATION         Allocations[APPLE_ANS_MAX_ALLOCATIONS];
   UINTN                             AllocationCount;
   EFI_BLOCK_IO_MEDIA                Media;
@@ -309,10 +310,6 @@ typedef struct {
   BOOLEAN                           ReadyToBootDiagnosticsComplete;
   BOOLEAN                           InheritedCoprocessor;
   BOOLEAN                           InheritedSartMemoryReserved;
-  UINT32                            LastNvmeReadOffset;
-  UINT32                            LastNvmeWriteOffset;
-  BOOLEAN                           LastNvmeReadValid;
-  BOOLEAN                           LastNvmeWriteValid;
   BOOLEAN                           Fatal;
   BOOLEAN                           HandedOff;
 } APPLE_ANS_DEVICE;
@@ -1315,12 +1312,9 @@ NvmeRead32 (
   APPLE_ANS_DEVICE  *Device = Opaque;
   UINTN             Base;
 
-  if (!Device->LastNvmeReadValid || (Device->LastNvmeReadOffset != Offset)) {
-    ANS_DEBUG ((DEBUG_INFO, "AppleANS: NVMe MMIO read  +0x%05x\n", Offset));
-    Device->LastNvmeReadOffset = Offset;
-    Device->LastNvmeReadValid  = TRUE;
-  }
-
+  // No per-access logging: every byte on the emulated UART is a trapped
+  // write plus a status poll, and the Windows loader issues thousands of
+  // commands through this path.
   Base = ((Offset <= NTASI_ANS_REG_DB_IOCQ) ||
           (Device->NvmeHw->secure_io_queue_registers &&
            (Offset >= NTASI_ANS_REG_SECURE_IOSQ_ADDR) &&
@@ -1338,12 +1332,6 @@ NvmeWrite32 (
 {
   APPLE_ANS_DEVICE  *Device = Opaque;
   UINTN             Base;
-
-  if (!Device->LastNvmeWriteValid || (Device->LastNvmeWriteOffset != Offset)) {
-    ANS_DEBUG ((DEBUG_INFO, "AppleANS: NVMe MMIO write +0x%05x = 0x%08x\n", Offset, Value));
-    Device->LastNvmeWriteOffset = Offset;
-    Device->LastNvmeWriteValid  = TRUE;
-  }
 
   Base = ((Offset <= NTASI_ANS_REG_DB_IOCQ) ||
           (Device->NvmeHw->secure_io_queue_registers &&
@@ -1363,9 +1351,6 @@ NvmeWrite64 (
   APPLE_ANS_DEVICE  *Device = Opaque;
   UINTN             Base;
 
-  ANS_DEBUG ((DEBUG_INFO, "AppleANS: NVMe MMIO write64 +0x%05x = 0x%016Lx\n", Offset, Value));
-  Device->LastNvmeWriteOffset = Offset;
-  Device->LastNvmeWriteValid  = TRUE;
   Base = ((Offset <= NTASI_ANS_REG_DB_IOCQ) ||
           (Device->NvmeHw->secure_io_queue_registers &&
            (Offset >= NTASI_ANS_REG_SECURE_IOSQ_ADDR) &&
@@ -1697,7 +1682,17 @@ AllocateControllerMemory (
                          );
   }
 
-  Device->Bounce = AllocateQueueMemory (Device, "bounce", NTASI_ANS_DATA_ALIGN);
+  Device->BounceSize = NTASI_ANS_DATA_ALIGN;
+#if defined (SILICON_PLATFORM) && \
+    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6030) || \
+     (SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6032) || \
+     (SILICON_PLATFORM == 6034) || (SILICON_PLATFORM == 8122))
+  if ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
+      (Device->NvmeHw == &ntasi_ans_hw_t603x)) {
+    Device->BounceSize = NTASI_ANS_READ_BATCH_MAX_BYTES;
+  }
+#endif
+  Device->Bounce = AllocateQueueMemory (Device, "bounce", Device->BounceSize);
   if ((Device->AdminCommands == NULL) ||
       (Device->AdminCompletions == NULL) ||
       (Device->IoCommands == NULL) ||
@@ -2046,7 +2041,7 @@ AnsAuditBcdReferences (
       );
   }
   ANS_DEBUG ((
-    DEBUG_INFO,
+    DEBUG_INIT | DEBUG_INFO,
     "AppleANS ReadyToBoot BCD audit: HD(%u) read 0x%Lx byte(s)%a; hive=%a winload-path=%a disk-guid-binary=%a disk-guid-text=%a\n",
     EspPartitionNumber,
     (UINT64)ScanSize,
@@ -3529,7 +3524,7 @@ AppleNANDStorageDxeInitialize (
              Device,
              Device->Bounce,
              (UINT64)(UINTN)Device->Bounce,
-             NTASI_ANS_DATA_ALIGN
+             Device->BounceSize
              );
   if (Result == 0) {
     Result = ntasi_ans_block_identify (
@@ -3537,6 +3532,16 @@ AppleNANDStorageDxeInitialize (
                APPLE_ANS_NAMESPACE_ID
                );
   }
+#if defined (SILICON_PLATFORM) && \
+    ((SILICON_PLATFORM == 8142) || (SILICON_PLATFORM == 6030) || \
+     (SILICON_PLATFORM == 6031) || (SILICON_PLATFORM == 6032) || \
+     (SILICON_PLATFORM == 6034) || (SILICON_PLATFORM == 8122))
+  if ((Result == 0) &&
+      ((Device->NvmeHw == &ntasi_ans_hw_t8142) ||
+       (Device->NvmeHw == &ntasi_ans_hw_t603x))) {
+    Result = ntasi_ans_block_set_read_batch (&Device->BlockDevice, Device->BounceSize);
+  }
+#endif
   if (Result != 0) {
     ANS_DEBUG ((DEBUG_ERROR, "AppleANS: stage \"%a\" failed: %d\n", Stage, Result));
     Status = EFI_DEVICE_ERROR;
@@ -3744,7 +3749,7 @@ AppleNANDStorageDxeInitialize (
 #endif
 
   ANS_DEBUG ((
-    DEBUG_INFO,
+    DEBUG_INIT | DEBUG_INFO,
     "AppleANS: bring-up completed all stages; namespace 1 ready: %Lu blocks x %u bytes\n",
     Device->BlockDevice.media.block_count,
     Device->BlockDevice.media.block_size
