@@ -56,8 +56,13 @@ TestConfigAndUi (
   AuroraBiosConfigSetDefaults (&Cfg);
   assert (AuroraBiosConfigValidate (&Cfg));
   assert (Cfg.KbdBacklightLevel == 3u);
+  assert (Cfg.VirtualizationEnable == 1u);
   assert (AuroraBiosKblLevelToPwm (Cfg.KbdBacklightLevel) == 192u);
   Cfg.FastBoot ^= 1u;
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (AuroraBiosConfigValidate (&Cfg));
+  Cfg.VirtualizationEnable = 0u;
   assert (!AuroraBiosConfigValidate (&Cfg));
   AuroraBiosConfigFinalize (&Cfg);
   assert (AuroraBiosConfigValidate (&Cfg));
@@ -76,6 +81,8 @@ TestConfigAndUi (
   S.Info.MtpTpReady     = TRUE;
   S.Info.MtpFwLoaded    = TRUE;
   S.Info.KblActive      = TRUE;
+  S.Info.VirtSupported  = TRUE;
+  S.Info.VirtArmed      = TRUE;
   S.Info.MtpPacketsRx   = 184u;
   S.Info.MtpKbReports   = 12u;
   S.Info.MtpTpReports   = 148u;
@@ -132,6 +139,14 @@ TestConfigAndUi (
   assert (S.PendingAction == AURORA_ACTION_SET_KBD_BACKLIGHT);
   assert (S.PendingActionArg == 255u);
   S.PendingAction = AURORA_ACTION_NONE;
+
+  // Toggle CPU Virtualization row (8th setting in Tweaker: index 13 + 7 = 20)
+  S.FocusedCtrlIdx = 20;
+  assert (S.Config.VirtualizationEnable == 1u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.VirtualizationEnable == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.VirtualizationEnable == 1u);
 
   // Render Advanced Mode
   AuroraBiosRender (&S, Fb);

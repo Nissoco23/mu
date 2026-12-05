@@ -18,11 +18,13 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Guid/MsBootMenuGuid.h>
 #include <Guid/DfciPacketHeader.h>
 
+#include <Protocol/BlockIo.h>
 #include <Protocol/OnScreenKeyboard.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/TpmPpProtocol.h>
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
 
+#include <Library/ArmHvcLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/ConsoleMsgLib.h>
 #include <Library/DebugLib.h>
@@ -58,6 +60,13 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 
 static EFI_EVENT  mPreReadyToBootEvent;
 static EFI_EVENT  mPostReadyToBootEvent;
+STATIC EFI_GUID   mAuroraBiosConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
+
+STATIC
+VOID
+AuroraApplyVirtualizationPolicy (
+  VOID
+  );
 
 CHAR8  mMemoryType[][30] = {
   // Value for PcdMemoryMapTypes
@@ -703,6 +712,10 @@ PostReadyToBoot (
     Status = UpdateFacsHardwareSignature (DefaultFacsHwSigAlgorithm);
   }
 
+  if (!BootCurrentIsInternalShell ()) {
+    AuroraApplyVirtualizationPolicy ();
+  }
+
   return;
 }
 
@@ -1140,8 +1153,26 @@ AuroraKeyRequestsBios (
 }
 
 STATIC
+VOID
+AuroraConnectBlockIoForEsp (
+  VOID
+  )
+{
+  EFI_HANDLE  *Handles = NULL;
+  UINTN       Count    = 0;
+  UINTN       I;
+
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles)) && Count > 0) {
+    for (I = 0; I < Count; I++) {
+      gBS->ConnectController (Handles[I], NULL, NULL, TRUE);
+    }
+    FreePool (Handles);
+  }
+}
+
+STATIC
 BOOLEAN
-AuroraLoadEspBiosConfig (
+AuroraScanSimpleFsForBiosConfig (
   OUT AURORA_BIOS_CONFIG  *Cfg
   )
 {
@@ -1184,6 +1215,98 @@ AuroraLoadEspBiosConfig (
 
   FreePool (Handles);
   return Found;
+}
+
+STATIC
+BOOLEAN
+AuroraLoadEspBiosConfig (
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  STATIC BOOLEAN  BlockIoConnected = FALSE;
+
+  if (AuroraScanSimpleFsForBiosConfig (Cfg)) {
+    return TRUE;
+  }
+
+  if (!BlockIoConnected) {
+    BlockIoConnected = TRUE;
+    AuroraConnectBlockIoForEsp ();
+    if (AuroraScanSimpleFsForBiosConfig (Cfg)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+AuroraLoadBiosConfig (
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  AURORA_BIOS_CONFIG  Tmp;
+  UINTN               VarSize = sizeof (Tmp);
+  EFI_STATUS          Status;
+
+  ZeroMem (&Tmp, sizeof (Tmp));
+  Status = gRT->GetVariable (
+                  AURORA_BIOS_CONFIG_VAR_NAME,
+                  &mAuroraBiosConfigGuid,
+                  NULL,
+                  &VarSize,
+                  &Tmp
+                  );
+  if (!EFI_ERROR (Status) &&
+      VarSize == sizeof (Tmp) &&
+      Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
+      Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
+      Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
+    CopyMem (Cfg, &Tmp, sizeof (Tmp));
+    return TRUE;
+  }
+
+  return AuroraLoadEspBiosConfig (Cfg);
+}
+
+STATIC
+VOID
+AuroraApplyVirtualizationPolicy (
+  VOID
+  )
+{
+  AURORA_BIOS_CONFIG  Cfg;
+  ARM_HVC_ARGS        Call;
+
+  if (!AuroraLoadBiosConfig (&Cfg)) {
+    return;
+  }
+
+  if (Cfg.VirtualizationEnable != 0u) {
+    DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios Virtualization=Enabled -> keeping FEAT_NV2 Virtual EL2\n"));
+    return;
+  }
+
+  ZeroMem (&Call, sizeof (Call));
+  Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+  Call.Arg1 = AURORA_NV2_CTL_OP_QUERY;
+  ArmCallHvc (&Call);
+  if (Call.Arg0 != AURORA_NV2_CTL_ACK || (Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) == 0ULL) {
+    DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios Virtualization=Disabled (already at EL1)\n"));
+    return;
+  }
+
+  ZeroMem (&Call, sizeof (Call));
+  Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+  Call.Arg1 = AURORA_NV2_CTL_OP_DISARM;
+  ArmCallHvc (&Call);
+  DEBUG ((
+    DEBUG_ERROR,
+    "[Bds] AuroraBios Virtualization=Disabled -> disarmed FEAT_NV2 (ack=0x%lx rc=%lu)\n",
+    (UINT64)Call.Arg0,
+    (UINT64)Call.Arg1
+    ));
 }
 
 STATIC

@@ -111,8 +111,8 @@ EFI_ACPI_6_4_GENERIC_TIMER_DESCRIPTION_TABLES Gtdt = {
     0,                                                      // UINT32  PlatformTimerCount
 #endif
     sizeof (EFI_ACPI_6_4_GENERIC_TIMER_DESCRIPTION_TABLE),  // UINT32  PlatformTimerOffset
-    0,                                                      // UINT32  VirtualPL2TimerGSIV
-    0                                                       // UINT32  VirtualPL2TimerFlags
+    28,                                                     // UINT32  VirtualPL2TimerGSIV
+    GTDT_GTIMER_FLAGS                                       // UINT32  VirtualPL2TimerFlags
   },
 #if (WATCHDOG_COUNT != 0)
   {

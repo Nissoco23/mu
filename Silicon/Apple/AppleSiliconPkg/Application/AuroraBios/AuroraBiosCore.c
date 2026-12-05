@@ -79,6 +79,7 @@ enum {
   CTRL_SET_USB_AUTO,
   CTRL_SET_EXT_USB_BOOT,
   CTRL_SET_ENTER_ONCE,
+  CTRL_SET_VIRTUALIZATION,
 
   // Action Buttons
   CTRL_BTN_BOOT_UP = 200,
@@ -287,6 +288,7 @@ AuroraBiosConfigSetDefaults (
   Cfg->EnterBiosOnce      = 0u;
   Cfg->KbdBacklightLevel  = 3u;  // 75% crisp keyboard glow by default
   Cfg->DirectScanout      = 1u;
+  Cfg->VirtualizationEnable = 1u;
   AuroraBiosConfigFinalize (Cfg);
 }
 
@@ -324,7 +326,8 @@ AuroraBiosConfigValidate (
       Cfg->ConsoleScaleMode < 1u || Cfg->ConsoleScaleMode > 2u ||
       Cfg->MouseSpeed < 1u || Cfg->MouseSpeed > 10u ||
       Cfg->SerialDebugLevel > AURORA_DEBUG_VERBOSE ||
-      Cfg->KbdBacklightLevel > 4u) {
+      Cfg->KbdBacklightLevel > 4u ||
+      Cfg->VirtualizationEnable > 1u) {
     return FALSE;
   }
   return TRUE;
@@ -353,6 +356,7 @@ AuroraBiosCountModified (
   if (A->EnterBiosOnce != B->EnterBiosOnce)           Count++;
   if (A->KbdBacklightLevel != B->KbdBacklightLevel)   Count++;
   if (A->DirectScanout != B->DirectScanout)           Count++;
+  if (A->VirtualizationEnable != B->VirtualizationEnable) Count++;
   if (State->BootOrderDirty)                          Count++;
   return Count;
 }
@@ -553,8 +557,8 @@ AuroraBiosBuildLayout (
       INT32  PdX = W - 324;
       INT32  PdW = 300;
       INT32  PdY = 152;
-      AddCtrl (State, PdX + 10, PdY + 0 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_DIRECT_SCANOUT, 0);
-      AddCtrl (State, PdX + 10, PdY + 1 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_GPU_POOL, 0);
+      AddCtrl (State, PdX + 10, PdY + 0 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_VIRTUALIZATION, 0);
+      AddCtrl (State, PdX + 10, PdY + 1 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_DIRECT_SCANOUT, 0);
       AddCtrl (State, PdX + 10, PdY + 2 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_FAST_BOOT, 0);
       AddCtrl (State, PdX + 10, PdY + 3 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_SPLASH_LOGO, 0);
       AddCtrl (State, PdX + 10, PdY + 4 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_EXT_USB_BOOT, 0);
@@ -623,6 +627,7 @@ AuroraBiosBuildLayout (
         AddCtrl (State, PaneX + 12, RowY + 4 * RowH, PaneW - 24, 34, AURORA_CTRL_CHOICE, CTRL_SET_SCALE_MODE, 0);
         AddCtrl (State, PaneX + 12, RowY + 5 * RowH, PaneW - 24, 34, AURORA_CTRL_CHOICE, CTRL_SET_MOUSE_SPEED, 0);
         AddCtrl (State, PaneX + 12, RowY + 6 * RowH, PaneW - 24, 34, AURORA_CTRL_TOGGLE, CTRL_SET_SPLASH_LOGO, 0);
+        AddCtrl (State, PaneX + 12, RowY + 7 * RowH, PaneW - 24, 34, AURORA_CTRL_TOGGLE, CTRL_SET_VIRTUALIZATION, 0);
         break;
 
       case AURORA_TAB_SETTINGS:
@@ -874,6 +879,17 @@ ActivateControl (
     case CTRL_SET_ENTER_ONCE:
       State->Config.EnterBiosOnce = (State->Config.EnterBiosOnce == 0u) ? 1u : 0u;
       AuroraBiosSetStatus (State, "One-Shot Enter Setup on next boot toggled", COL_ORANGE_HI);
+      return;
+
+    case CTRL_SET_VIRTUALIZATION:
+      State->Config.VirtualizationEnable = (State->Config.VirtualizationEnable == 0u) ? 1u : 0u;
+      AuroraBiosSetStatus (
+        State,
+        State->Config.VirtualizationEnable
+          ? "CPU Virtualization (EL2 / Hyper-V / WSL2) enabled"
+          : "CPU Virtualization disabled (OS will boot natively at EL1)",
+        COL_ORANGE_HI
+        );
       return;
 
     case CTRL_BTN_BOOT_UP:
@@ -1778,6 +1794,7 @@ GetControlLabel (
     case CTRL_SET_USB_AUTO:       return "USB HID Auto-Scan";
     case CTRL_SET_EXT_USB_BOOT:   return "External USB Boot";
     case CTRL_SET_ENTER_ONCE:     return "One-Shot Setup";
+    case CTRL_SET_VIRTUALIZATION: return "CPU Virtualization";
     default:                      return "";
   }
 }
@@ -1851,6 +1868,9 @@ GetControlValueStr (
     case CTRL_SET_ENTER_ONCE:
       BiosStrCpy (Out, OutSize, C->EnterBiosOnce ? "Armed" : "Off");
       return;
+    case CTRL_SET_VIRTUALIZATION:
+      BiosStrCpy (Out, OutSize, C->VirtualizationEnable ? "Enabled" : "Disabled");
+      return;
     default:
       Out[0] = '\0';
       return;
@@ -1871,6 +1891,7 @@ GetControlToggleBool (
     case CTRL_SET_USB_AUTO:       return State->Config.UsbHidAutoConnect != 0u;
     case CTRL_SET_EXT_USB_BOOT:   return State->Config.ExternalUsbBoot != 0u;
     case CTRL_SET_ENTER_ONCE:     return State->Config.EnterBiosOnce != 0u;
+    case CTRL_SET_VIRTUALIZATION: return State->Config.VirtualizationEnable != 0u;
     default:                      return FALSE;
   }
 }
@@ -1909,6 +1930,8 @@ GetItemHelpText (
       return "Allow booting UEFI loaders from external USB storage devices.";
     case CTRL_SET_ENTER_ONCE:
       return "One-shot flag: enter Aurora UEFI Setup automatically on the next restart.";
+    case CTRL_SET_VIRTUALIZATION:
+      return "Expose ARMv8.4 FEAT_NV2 Virtual EL2 for Hyper-V, VBS, and WSL2. Disable to drop to native EL1 for max bare-metal speed.";
     case CTRL_BTN_SAVE_EXIT:
       return "Write modified settings to UEFI NVRAM + ESP:\\EFI\\Aurora\\bios.cfg and boot OS.";
     case CTRL_BTN_DISCARD_EXIT:
@@ -2451,6 +2474,15 @@ RenderAdvancedMode (
     BiosFmtU32 (Num, sizeof (Num), State->Info.MouseClicks);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
     DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 8 * Step, COL_TEXT_PRI, Tmp);
+
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 9 * Step, COL_TEXT_SEC, "CPU Virtualization (EL2)");
+    if (!State->Info.VirtSupported) {
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_TEXT_MUTED, "Unavailable (EL1 Boot Profile)");
+    } else if (State->Config.VirtualizationEnable != 0u) {
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_GREEN, "FEAT_NV2 Armed  (Hyper-V / WSL2 Ready)");
+    } else {
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_AMBER, "FEAT_NV2 Armed  (Disarms to EL1 on OS Boot)");
+    }
   } else if (State->ActiveTab == AURORA_TAB_BOOT) {
     DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 18, PaneY + 100, COL_ORANGE_HI, "UEFI Boot Option Priorities (Double-Click to Boot)");
   }

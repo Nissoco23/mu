@@ -14,6 +14,7 @@
 #include <Uefi.h>
 #include <Guid/GlobalVariable.h>
 #include <Guid/FileInfo.h>
+#include <Library/ArmHvcLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/CpuLib.h>
@@ -481,6 +482,18 @@ PopulateTelemetryAndBootOptions (
   Host->State.Info.CpuCores      = PcdGet32 (PcdCoreCount);
   Host->State.Info.TotalRamMiB   = PcdGet64 (PcdSystemMemorySize) / (1024ULL * 1024ULL);
   Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+
+  {
+    ARM_HVC_ARGS  Call;
+    ZeroMem (&Call, sizeof (Call));
+    Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+    Call.Arg1 = AURORA_NV2_CTL_OP_QUERY;
+    ArmCallHvc (&Call);
+    if (Call.Arg0 == AURORA_NV2_CTL_ACK) {
+      Host->State.Info.VirtSupported = ((Call.Arg1 & AURORA_NV2_CTL_CAP_SUPPORTED) != 0);
+      Host->State.Info.VirtArmed     = ((Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0);
+    }
+  }
 
   // Populate firmware version string cleanly (avoid bare "1.0")
   {
@@ -1050,7 +1063,7 @@ AuroraBiosEntryPoint (
 
   DEBUG ((
     DEBUG_ERROR,
-    "[AURORA SETUP] LIVE at %ux%u (%ux HiDPI, %u bpp, IRQ=%u) | BootEntries=%u | MTP: KB=%u TP=%u FW=%a | KBL=%u\r\n",
+    "[AURORA SETUP] LIVE at %ux%u (%ux HiDPI, %u bpp, IRQ=%u) | BootEntries=%u | MTP: KB=%u TP=%u FW=%a | KBL=%u | NV2=%u/%u\r\n",
     Host->State.Info.GopWidth,
     Host->State.Info.GopHeight,
     (UINT32)Host->State.UiScale,
@@ -1060,7 +1073,9 @@ AuroraBiosEntryPoint (
     Host->State.Info.MtpKbReady ? 1u : 0u,
     Host->State.Info.MtpTpReady ? 1u : 0u,
     Host->State.Info.MtpFwSource,
-    Host->State.Info.KblActive ? 1u : 0u
+    Host->State.Info.KblActive ? 1u : 0u,
+    Host->State.Info.VirtSupported ? 1u : 0u,
+    Host->State.Info.VirtArmed ? 1u : 0u
     ));
 
   if (gST->ConOut != NULL) {

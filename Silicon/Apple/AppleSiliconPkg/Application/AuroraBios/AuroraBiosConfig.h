@@ -47,7 +47,15 @@ typedef bool      BOOLEAN;
 #define AURORA_BIOS_CONFIG_VAR_NAME  L"AuroraBiosConfig"
 #define AURORA_BIOS_CONFIG_ESP_PATH  L"\\EFI\\Aurora\\bios.cfg"
 #define AURORA_BIOS_CONFIG_MAGIC     0x41555242u  // 'AURB'
-#define AURORA_BIOS_CONFIG_VERSION   2u
+#define AURORA_BIOS_CONFIG_VERSION   3u
+
+// Aura L0 FEAT_NV2 Virtual EL2 control HVC ABI (matches Aura src/hv/windows/hv.h)
+#define AURORA_NV2_CTL_MAGIC         0x415552414E563243ULL  // "AURANV2C"
+#define AURORA_NV2_CTL_ACK           0x415552414E563241ULL  // "AURANV2A"
+#define AURORA_NV2_CTL_OP_QUERY      0ULL
+#define AURORA_NV2_CTL_OP_DISARM     1ULL
+#define AURORA_NV2_CTL_CAP_SUPPORTED (1ULL << 0)
+#define AURORA_NV2_CTL_CAP_ARMED     (1ULL << 1)
 
 #define AURORA_BIOS_MAX_BOOT_ENTRIES 16
 #define AURORA_BIOS_MAX_TEXT         64
@@ -143,6 +151,7 @@ typedef struct {
   UINT8   EnterBiosOnce;        // One-shot flag consumed on boot
   UINT8   KbdBacklightLevel;    // 0..4 (0=Off, 1=25%, 2=50%, 3=75%, 4=100%)
   UINT8   DirectScanout;        // 0/1 (display direct scanout preference)
+  UINT8   VirtualizationEnable; // 0=Disabled (native EL1), 1=Enabled (FEAT_NV2 EL2 / Hyper-V / WSL2)
   UINT32  Crc32;
 } AURORA_BIOS_CONFIG;
 #pragma pack(pop)
@@ -193,6 +202,9 @@ typedef struct {
   UINT32  LastKeyCode;
   UINT32  MouseClicks;
   UINT32  KeyPresses;
+  // Aura L0 FEAT_NV2 virtualization status
+  BOOLEAN VirtSupported;
+  BOOLEAN VirtArmed;
 } AURORA_BIOS_TELEMETRY;
 
 // Interactive hit-testable UI control rectangle (in logical canvas coordinates)
