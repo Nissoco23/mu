@@ -34,6 +34,7 @@
 #include <Library/PrePiHobListPointerLib.h>
 #include <Library/PrePiLib.h>
 #include <Library/SerialPortLib.h>
+#include <Library/PanelCheckpointLib.h>
 #include <Guid/AppleFdInfoHob.h>
 
 UINT32 InitializeUART(VOID);
@@ -54,21 +55,42 @@ volatile MU_CHECKPOINT_RECORD gMuCheckpoint = {
   0
 };
 
-extern volatile UINT64 gMuFrameBufferBase;
-extern volatile UINT32 gMuFrameBufferStride;
-extern volatile UINT32 gMuFrameBufferWidth;
-extern volatile UINT32 gMuFrameBufferHeight;
-
 STATIC
 VOID
 MuVisualCheckpoint (
   IN UINT64 Stage
   )
 {
-  // Disabled: drawing corner rainbow blocks directly to the uncached
+#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8142)
+  // Disabled on J813 (T8142): drawing progress blocks directly to the uncached
   // framebuffer during early PrePi/DXE bring-up caused visible stutter and
-  // corner artifacts on boot. In-memory gMuCheckpoint.Stage remains active.
+  // artifacts on boot. In-memory gMuCheckpoint.Stage remains active.
   (VOID)Stage;
+#else
+  //
+  // Block colours by position (PanelCheckpointColor): row 0 is PrePi Main
+  // (white), HOB constructor (cyan), MemoryPeim (green), PlatformPeim
+  // (yellow), library constructors (orange), FV decompressed (magenta),
+  // entering DXE Core (red).
+  //
+  UINTN          Index;
+  UINTN          RowIndex;
+
+  if ((Stage >= 0x10) && (Stage <= 0x16)) {
+    Index    = (UINTN)(Stage - 0x10);
+    RowIndex = PANEL_CHECKPOINT_ROW_PREPI;
+  } else if ((Stage >= 0x20) && (Stage <= 0x26)) {
+    Index    = (UINTN)(Stage - 0x20);
+    RowIndex = PANEL_CHECKPOINT_ROW_DXE_LOADER;
+  } else {
+    return;
+  }
+
+  // Row 0 is PrePi; row 1 is the DXE loader and entry-point handoff. The
+  // library places the rows in the lower-left corner of the panel, clear of
+  // rounded corners and a top-edge notch, and converts colours for 30 bpp.
+  PanelCheckpointDraw (RowIndex, Index, PanelCheckpointColor (Index));
+#endif
 }
 
 STATIC
@@ -147,7 +169,7 @@ VOID Main(IN VOID *StackBase, IN UINTN StackSize, IN VOID *DeviceTreePtr, IN UIN
         CpuDeadLoop();
     }
 
-    MuCheckpoint(0x12);
+    MuCheckpoint(0x12); J804_GPU_RESERVE_POOL_HOB ();
 
     //
     // Publish where m1n1 actually loaded us, for consumers in later phases.
@@ -232,7 +254,15 @@ UINT32 InitializeUART(VOID)
     // whenever handing a new .fd over, and grep the log for it before trusting
     // anything else in that log.
     //
+#if defined(J804_WINDOWS)
+    DEBUG((EFI_D_INFO | EFI_D_LOAD, "J804 firmware build marker: J804-MU-WIN-001 (from J804-MU-M1-001)\n"));
+#elif defined(J804_M1)
+    DEBUG((EFI_D_INFO | EFI_D_LOAD, "J804 firmware build marker: J804-MU-M1-001 (from J873-MU-005)\n"));
+#elif SILICON_PLATFORM == 8152
+    DEBUG((EFI_D_INFO | EFI_D_LOAD, "J873 firmware build marker: J873-MU-005\n"));
+#else
     DEBUG((EFI_D_INFO | EFI_D_LOAD, "J704 firmware build marker: J704-FW-15\n"));
+#endif
     DEBUG((EFI_D_INFO | EFI_D_LOAD, "FD Base Address - 0x%llx\n", PcdGet64(PcdFdBaseAddress)));
     DEBUG((EFI_D_INFO | EFI_D_LOAD, "FV Base Address - 0x%llx\n", PcdGet64(PcdFvBaseAddress)));
     DEBUG((EFI_D_INFO | EFI_D_LOAD, "Current ADT Pointer: 0x%llx\n", PcdGet64(PcdAdtPointer)));

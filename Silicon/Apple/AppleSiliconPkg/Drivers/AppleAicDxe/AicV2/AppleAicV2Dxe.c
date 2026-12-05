@@ -60,6 +60,27 @@ STATIC volatile AURORA_AIC_TRACE mAuroraAicTrace = {
 
 STATIC EFI_STATUS EFIAPI AppleAicV2CalculateRegisterOffsets(IN VOID);
 
+/**
+ * TRUE when firmware runs at EL1, i.e. as a guest of an EL2 monitor that
+ * implements the m1n1 timer-reflection ABI: the top AIC software lines carry
+ * reflected timer events and completion is an SMC to that monitor.
+ *
+ * At EL2 (native boot, nothing above) there is no such monitor: those lines
+ * are ordinary hardware interrupts, nothing implements the SMC, and the
+ * timers arrive as FIQs on the native path below.
+ */
+STATIC
+BOOLEAN
+AppleAicV2TimerReflectionActive (
+    VOID
+    )
+{
+    UINT64 CurrentEl;
+
+    __asm__ __volatile__ ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+    return ((CurrentEl >> 2) & 3) == 1;
+}
+
 STATIC VOID
 AppleAicV2CompleteReflectedTimer (
     IN UINTN Source
@@ -99,6 +120,13 @@ AppleAicV2PrepareTimerInterrupt (
     UINT32 Interrupt;
     UINT32 RangeStart;
     UINT32 RangeEnd;
+
+    if (!AppleAicV2TimerReflectionActive ()) {
+        DEBUG ((DEBUG_INFO,
+            "AppleAicDxe: not at EL1, timer reflection disabled for source %u; "
+            "native FIQ timer path only\n", Source));
+        return;
+    }
 
     if (Source == 17) {
         RangeStart = AicInfoStruct->NumIrqs - (2 * AIC_TIMER_REFLECT_CPU_SLOTS);
@@ -333,6 +361,16 @@ STATIC EFI_STATUS EFIAPI AppleAicV2CalculateRegisterOffsets(IN VOID)
         AicInfoStruct->MaxCpuDies = FIELD_GET(AIC_V2_INFO_REG3_MAX_DIE_COUNT_BITFIELD, MmioRead32(AicV2Base + V3MaxNumIrqOffset));
         AicInfoStruct->NumCpuDies = (FIELD_GET(AIC_V2_INFO_REG1_LAST_CPU_DIE_BITFIELD, MmioRead32(AicV2Base + V3Cap0Offset))) + 1;
     }
+    if ((AicInfoStruct->NumIrqs == 0) ||
+        (AicInfoStruct->NumIrqs > AicInfoStruct->MaxIrqs) ||
+        (AicInfoStruct->MaxIrqs > 4096)
+#if SILICON_PLATFORM == 8152
+        // Only the J873 single-die topology has been qualified on T8152.
+        || (AicInfoStruct->NumCpuDies != 1)
+#endif
+        ) {
+        return EFI_UNSUPPORTED;
+    }
 
     
     /**
@@ -517,7 +555,8 @@ STATIC VOID EFIAPI AppleAicV2InterruptHandler(
     // Dispatch reflected timers from the AIC event itself. Its type and
     // number are authoritative; on J414s the event was acknowledged while the
     // CPU exception-type split below failed to classify it as an ordinary IRQ.
-    if (AicEventType == 1) {
+    // Only under an EL2 reflection monitor: natively these are real lines.
+    if ((AicEventType == 1) && AppleAicV2TimerReflectionActive ()) {
         if ((AicInterrupt >= TimerPhysBase) && (AicInterrupt < TimerVirtBase)) {
             AURORA_AIC_STAGE (0x43, AicInterrupt, TimerPhysBase, 0);
             AppleAicV2ClearSoftwareInterrupt (AicInterrupt);
@@ -640,6 +679,7 @@ STATIC VOID EFIAPI AppleAicV2InterruptHandler(
          * 
          */
         if ((PcdGet32 (PcdAppleSocIdentifier) != 0x8142) &&
+            (PcdGet32 (PcdAppleSocIdentifier) != 0x8152) &&
             (mAicVersion != APPLE_AIC_VERSION_3)) {
             PmcStatus = AppleAicV2ReadPmcControlRegister();
             AURORA_AIC_STAGE (0x47, PmcStatus, 0, 0);
@@ -659,7 +699,7 @@ STATIC VOID EFIAPI AppleAicV2InterruptHandler(
                 AppleAicV2WriteUncorePmcControlRegister(UncorePmcStatus);
             }
         } else {
-            // AICv3 SoCs (T8142, T6031, etc.) do not expose Apple's
+            // AICv3 SoCs (T8142, T6031, T8152, etc.) do not expose Apple's
             // implementation-defined PMC/UPMC registers safely to EL1 under
             // the hypervisor. This driver has no PMC consumer, so probing them
             // only traps the DXE FIQ dispatcher.
@@ -846,6 +886,9 @@ EFI_STATUS AppleAicV2DxeInit(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *Sys
     AURORA_AIC_STAGE (4, 0, 0, 0);
     Status = AppleAicV2CalculateRegisterOffsets();
     AURORA_AIC_STAGE (5, AicV2Base, AicInfoStruct->MaxIrqs, Status);
+    if (EFI_ERROR (Status)) {
+        return Status;
+    }
     AicV2NumInterrupts = AicInfoStruct->NumIrqs;
     AicV2MaxInterrupts = AicInfoStruct->MaxIrqs;
     
