@@ -35,6 +35,8 @@
   AuraJ813DisplayDevice.h
   AuraJ813UnifiedDisplay.c
   AuraJ813UnifiedDisplay.h
+  AuraJ813UsbDevices.c
+  AuraJ813UsbDevices.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -52,6 +54,7 @@
   # struct. Added 2026-07-31 with NTAS0023 publication; nothing in this module
   # needed BaseMemoryLib before that.
   BaseMemoryLib
+  CacheMaintenanceLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   AppleDTLib

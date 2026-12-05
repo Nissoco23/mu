@@ -53,6 +53,7 @@
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813DisplayDevice.h"
 #include "AuraJ516cGpuDevice.h"
+#include "AuraJ813UsbDevices.h"
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 #define APPLE_ANS_ACPI_OEM_TABLE_ID  "APPLEANS"
@@ -4538,15 +4539,16 @@ AppleApplyUsbDisabledPolicy (
   }
 
   Property = dt_get_prop ("/chosen", "aura,windows-usb-disabled", &Length);
-  if (Property == NULL) {
-    return EFI_SUCCESS;
-  }
-  if (Length != sizeof (Disabled)) {
-    return EFI_COMPROMISED_DATA;
-  }
-  CopyMem (&Disabled, Property, sizeof (Disabled));
-  if (Disabled != 1) {
-    return EFI_COMPROMISED_DATA;
+  if (Property != NULL) {
+    if (Length != sizeof (Disabled)) {
+      return EFI_COMPROMISED_DATA;
+    }
+    CopyMem (&Disabled, Property, sizeof (Disabled));
+    if (Disabled != 1) {
+      return EFI_COMPROMISED_DATA;
+    }
+  } else {
+    Disabled = 0;
   }
 
   Status = AmlParseDefinitionBlock (Header, &Root);
@@ -4558,16 +4560,39 @@ AppleApplyUsbDisabledPolicy (
     Status = EFI_COMPROMISED_DATA;
     goto Done;
   }
-  Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)Policy, 1);
+  Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)Policy, Disabled ? 1 : 0);
   if (EFI_ERROR (Status)) {
     goto Done;
   }
-  Status = AmlSerializeDefinitionBlock (Root, &Updated);
-  if (!EFI_ERROR (Status)) {
-    gBS->FreePool (*Table);
-    *Table = (EFI_ACPI_COMMON_HEADER *)Updated;
-    Updated = NULL;
-    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura USB: explicit disabled policy; XHC0/XHC1 withheld\n"));
+  {
+    AML_NODE_HANDLE  X0Node = NULL;
+    AML_NODE_HANDLE  X1Node = NULL;
+    UINT64           X0En   = (!Disabled && (dt_get ("usb-drd0") != NULL)) ? 1 : 0;
+    UINT64           X1En   = (!Disabled && (dt_get ("usb-drd1") != NULL)) ? 1 : 0;
+
+    if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X0EN", &X0Node)) && (X0Node != NULL)) {
+      Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X0Node, X0En);
+      if (EFI_ERROR (Status)) {
+        goto Done;
+      }
+    }
+    if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X1EN", &X1Node)) && (X1Node != NULL)) {
+      Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X1Node, X1En);
+      if (EFI_ERROR (Status)) {
+        goto Done;
+      }
+    }
+    Status = AmlSerializeDefinitionBlock (Root, &Updated);
+    if (!EFI_ERROR (Status)) {
+      gBS->FreePool (*Table);
+      *Table  = (EFI_ACPI_COMMON_HEADER *)Updated;
+      Updated = NULL;
+      DEBUG ((
+        DEBUG_INIT | DEBUG_INFO,
+        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu)\n",
+        Disabled, X0En, X1En
+        ));
+    }
   }
 
 Done:
@@ -5218,6 +5243,13 @@ AcpiPlatformEntryPoint (
   Status = NtasiInstallBatteryTable (AcpiTable);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "AppleBattery ACPI: SSDT installation failed: %r\n", Status));
+  }
+
+  // Publish J813 USB-C (TYPC / AURA8158) and USB4 (USB4 / AURA8159) devices
+  // with live ADT tunables when guest USB-C ports are active. Non-fatal.
+  Status = AuraInstallJ813UsbTables (AcpiTable);
+  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI: SSDT installation failed: %r\n", Status));
   }
 
   //

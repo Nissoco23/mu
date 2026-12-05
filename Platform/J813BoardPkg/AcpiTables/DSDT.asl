@@ -20,8 +20,11 @@
 
  DefinitionBlock("DSDT.aml", "DSDT", 0x02, "Apple", "J813", 0x8142) {
     Scope(\_SB) {
-        // AcpiPlatformDxe sets this only for Aura's explicit no-USB policy.
+        // AcpiPlatformDxe sets AUSD for Aura's explicit no-USB policy, and sets
+        // X0EN/X1EN from live guest ADT presence (proxy port stays hidden).
         Name (AUSD, Zero)
+        Name (X0EN, One)
+        Name (X1EN, Zero)
         //
         // Cluster low power states. On T8101/T8103, there are only 2 clusters, the P and E core clusters,
         // so should be easier to track
@@ -144,7 +147,7 @@
         //
         Device (XHC0) {
             Name (_HID, "PNP0D15")
-            Name (_UID, One)
+            Name (_UID, Zero)
             Name (_CCA, One)
 
             Method (_CRS, 0, Serialized) {
@@ -173,10 +176,16 @@
                 If (AUSD) {
                     Return (Zero)
                 }
+                If (LNot (X0EN)) {
+                    Return (Zero)
+                }
                 Return (0xF)
             }
         }
 
+        // XHC1 -- Left-rear Type-C port (usb-drd1, 0x40A280000, GSIV 994 -> AIC 1574).
+        // Enabled by AcpiPlatformDxe only when usb-drd1 survives in the guest ADT
+        // (i.e. when Aura's debug proxy is not using ATC1).
         Device (XHC1) {
             Name (_HID, "PNP0D15")
             Name (_UID, One)
@@ -192,41 +201,26 @@
                         NonCacheable,         // Cacheable
                         ReadWrite,            // ReadAndWrite
                         0,                    // AddressGranularity - GRA
-                        0x502280000,          // AddressMinimum - MIN
-                        0x50237FFFF,          // AddressMaximum - MAX
+                        0x40A280000,          // AddressMinimum - MIN
+                        0x40A2917FF,          // AddressMaximum - MAX
                         0,                    // AddressTranslation - TRA
-                        0x100000              // RangeLength - LEN
+                        0x11800               // RangeLength - LEN
                         )
                     Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {
-                        857
+                        994
                     }
                 })
                 Return (RBUF)
             }
 
-            //
-            // Reported absent on this platform.
-            //
-            // The address above is an M1 one -- MacBookProLate2020Pkg,
-            // MacMini2020Pkg and MacBookProLate2025Pkg all carry the identical
-            // 0x502280000, and nothing here was ever read off J813.  There is
-            // no evidence T8142 has an xHCI controller there, and the measured
-            // result of claiming otherwise is a synchronous external abort:
-            // Windows enumerated XHC1, mapped it, read a register on cpu8 and
-            // took ESR 0x92000410 with DFSC 0x10.  The region is mapped
-            // passthrough in stage 2, so the abort came from the hardware
-            // itself -- nothing is decoding at that address.
-            //
-            // Its interrupt could not be delivered either: GSIV 857 would have
-            // to arrive through AIC, and no AIC-to-GIC bridge exists yet.
-            //
-            // XHC0 immediately above is commented out for the same reason.
-            // Restore this once a real T8142 xHCI base is read from the ADT and
-            // its interrupt can actually be routed.  WinPE boots from a ramdisk
-            // and does not need USB to reach the installer.
-            //
             Method (_STA) {
-                Return (0x0)
+                If (AUSD) {
+                    Return (Zero)
+                }
+                If (LNot (X1EN)) {
+                    Return (Zero)
+                }
+                Return (0xF)
             }
         }
 
