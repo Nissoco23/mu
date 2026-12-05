@@ -107,6 +107,38 @@
   # UART MMIO.  This is useful while bringing up a SoC whose resident m1n1 does
   # not yet trap the guest UART aperture safely.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartMmioEnabled|TRUE|BOOLEAN|0x00004725
+  # Opt-in only: require a validated Aura descriptor before exposing AURA8130.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff|FALSE|BOOLEAN|0x0000472A
+  # J813 G17 GPU boot-probe images only: permits the AURA8170 SSDT (GPU.asl),
+  # which is still withheld unless the iBoot GPU regions validate at runtime.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleG17GpuProbe|FALSE|BOOLEAN|0x0000472B
+  # J813 standalone AppleDisplay images only: permits the AURA8180 SSDT
+  # (DISP.asl), still withheld unless the machine is a J813 with ADT dcp/disp0.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813DisplayDevice|FALSE|BOOLEAN|0x0000472C
+
+  # Exclusive J813 unified GPU+panel resource owner: build-time allow gate for
+  # the host marker aura,windows-unified-display-v1 (absent marker = legacy).
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813UnifiedDisplay|FALSE|BOOLEAN|0x00004729
+
+  # J813 G17 local-memory pool: with the unified key on, MemoryPeim reserves
+  # 1 GiB of guest RAM and AURA8171 is published from GPUP.asl (17 resources,
+  # the 17th the pool) instead of GPUF.asl.  Nothing changes when it is off.
+  # See AcpiPlatformDxe/FAILURE-MODES-J813-GPU-POOL.md.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813GpuLocalPool|FALSE|BOOLEAN|0x0000472E
+
+  # ForceWindowsBootManager - When TRUE, the MsBootPolicy fixed-disk (HDD) boot
+  # sequence element boots \EFI\Microsoft\Boot\bootmgfw.efi from an internal
+  # filesystem exclusively, skipping any filesystem that lacks it, and never
+  # falls back to the UEFI removable-media default (\EFI\BOOT\BOOT<arch>.EFI).
+  # This keeps another OS's fallback loader (e.g. a Linux shim on a dual-boot
+  # ESP) from being selected ahead of Windows. FALSE preserves stock behavior.
+  # Consumed by the MsBootPolicy override (AppleSiliconPkg/Override/PcBdsPkg);
+  # declared as gPcBdsPkgTokenSpaceGuid 0x40000131 in the mu_plus fork before.
+  gAppleSiliconPkgTokenSpaceGuid.PcdForceWindowsBootManager|FALSE|BOOLEAN|0x0000472D
+
+  # When TRUE, BDS boots directly into Aurora UEFI Setup (PcdBootManagerMenuFile)
+  # before continuing to the OS. FALSE preserves instant unattended boot.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|FALSE|BOOLEAN|0x00004735
 
   # Stack stuff (128k stack by default)
   #Fallback stack base in case ModuleEntryPoint setup won't work.

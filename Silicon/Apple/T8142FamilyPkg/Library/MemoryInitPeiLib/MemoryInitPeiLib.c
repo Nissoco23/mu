@@ -29,6 +29,8 @@
 #include <Library/AppleDTLib.h>
 
 #include <AppendedRamdisk.h>
+#include <IndustryStandard/AuraJ813GpuPool.h>
+#include <IndustryStandard/AuraMtpHandoff.h>
 
 //Device memory map configuration file for UEFI (this is to help with pagetable initialization)
 #include <Library/T8142FamilyVirtualMemoryMapDefines.h>
@@ -69,7 +71,7 @@ STATIC VOID InitMmu(IN ARM_MEMORY_REGION_DESCRIPTOR *MemoryTable)
 }
 
 //borrowed from edk2-platforms:Armada7k8kMemoryInitPeiLib
-STATIC VOID ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN UINT32 ReservedRegionSize)
+STATIC BOOLEAN ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN UINT32 ReservedRegionSize)
 {
   EFI_RESOURCE_ATTRIBUTE_TYPE  ResourceAttributes;
   EFI_PHYSICAL_ADDRESS         ReservedRegionTop;
@@ -140,12 +142,377 @@ STATIC VOID ReserveMemoryRegion ( IN EFI_PHYSICAL_ADDRESS ReservedRegionBase, IN
         ReservedRegionBase,
         ReservedRegionSize);
 
-      break;
+      return TRUE;
     }
     NextHob.Raw = GET_NEXT_HOB (NextHob);
   }
+  return FALSE;
 }
 
+// EarlySetup's fixed copies remain live throughout DXE. They are not covered
+// by the relocated FD allocation or the source ADT's memory-map entry.
+STATIC EFI_STATUS
+ReserveBootHandoff (
+  IN EFI_PHYSICAL_ADDRESS SystemMemoryTop,
+  IN EFI_PHYSICAL_ADDRESS FdTop,
+  IN EFI_PHYSICAL_ADDRESS UefiMemoryBase,
+  IN UINT64               UefiMemorySize
+  )
+{
+  CONST struct boot_args *BootArgs;
+  UINT64                 Base;
+  UINT64                 AdtBase;
+  UINT64                 Top;
+  UINT64                 Size;
+
+  Base = FixedPcdGet64 (PcdBootArgsPointer);
+  AdtBase = FixedPcdGet64 (PcdAdtPointer);
+  if ((SystemMemoryTop < PcdGet64 (PcdSystemMemoryBase)) ||
+      (Base < PcdGet64 (PcdSystemMemoryBase)) || (Base >= SystemMemoryTop) ||
+      ((Base & EFI_PAGE_MASK) != 0) || ((AdtBase & EFI_PAGE_MASK) != 0) ||
+      (SystemMemoryTop - Base < sizeof (*BootArgs)) ||
+      (AdtBase < Base + sizeof (*BootArgs)) || (AdtBase >= SystemMemoryTop))
+  {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  BootArgs = (CONST struct boot_args *)(UINTN)Base;
+  // Aura's bounded ADT contract is 4 MiB; page rounding cannot overflow after
+  // checking this length against the remaining physical address span.
+  if ((BootArgs->devtree_size == 0) || (BootArgs->devtree_size > 0x400000) ||
+      ((UINT64)BootArgs->devtree_size > SystemMemoryTop - AdtBase) ||
+      (AdtBase > MAX_UINT64 - BootArgs->devtree_size - EFI_PAGE_MASK))
+  {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  Top = ALIGN_VALUE (AdtBase + BootArgs->devtree_size, EFI_PAGE_SIZE);
+  Size = Top - Base;
+  if ((Top > SystemMemoryTop) || (Size > MAX_UINT32) ||
+      ((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < Top)) ||
+      (UefiMemorySize > MAX_UINT64 - UefiMemoryBase) ||
+      ((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < Top)) ||
+      !ReserveMemoryRegion (Base, (UINT32)Size))
+  {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: copied boot handoff conflicts with reserved memory\n"));
+    return EFI_COMPROMISED_DATA;
+  }
+
+  DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved copied boot handoff 0x%lx..0x%lx\n", Base, Top));
+  return EFI_SUCCESS;
+}
+
+
+// Aura's host reservation prevents its own allocations from overlapping MTP.
+// It is not an EFI reservation: exclude active MTP memory before DXE sees RAM.
+STATIC EFI_STATUS
+ReserveMtpHandoff (
+  IN EFI_PHYSICAL_ADDRESS SystemMemoryTop,
+  IN EFI_PHYSICAL_ADDRESS FdTop,
+  IN EFI_PHYSICAL_ADDRESS UefiMemoryBase,
+  IN UINT64               UefiMemorySize
+  )
+{
+  dt_node_t *Chosen;
+  CONST UINT8 *Policy;
+  UINTN PolicySize;
+  UINT32 Disabled;
+  UINT64 Base;
+  UINT64 Top;
+  UINT64 SystemMemoryBase;
+
+  Chosen = dt_get ("/chosen");
+  PolicySize = 0;
+  Policy = (Chosen == NULL) ? NULL :
+           dt_node_prop (Chosen, AURA_MTP_DISABLED_PROPERTY, &PolicySize);
+  // AcpiPlatform admits the established legacy MTP handoff when this marker
+  // is absent. Its backing memory needs the same ownership protection.
+  if (Policy != NULL) {
+    if (PolicySize != sizeof (UINT32)) {
+      return EFI_COMPROMISED_DATA;
+    }
+    Disabled = (UINT32)Policy[0] | ((UINT32)Policy[1] << 8) |
+               ((UINT32)Policy[2] << 16) | ((UINT32)Policy[3] << 24);
+    if (Disabled == 1) {
+      return EFI_SUCCESS;
+    }
+    if (Disabled != 0) {
+      return EFI_COMPROMISED_DATA;
+    }
+  }
+
+  Base = AURA_J813_MTP_STAGING_BASE;
+  Top = Base + AURA_J813_MTP_RESERVED_SIZE;
+  SystemMemoryBase = PcdGet64 (PcdSystemMemoryBase);
+  if (SystemMemoryTop < SystemMemoryBase) {
+    return EFI_COMPROMISED_DATA;
+  }
+  // The older large host heap places the entire handoff below guest RAM.
+  // There is then no allocatable resource to remove or overlapping HOB to add.
+  if ((Top <= SystemMemoryBase) || (Base >= SystemMemoryTop)) {
+    DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: active J813 MTP lies outside guest RAM\n"));
+    return EFI_SUCCESS;
+  }
+  if ((Base < SystemMemoryBase) || (Top > SystemMemoryTop) ||
+      ((Base < FdTop) && (PcdGet64 (PcdFdBaseAddress) < Top)) ||
+      (UefiMemorySize > MAX_UINT64 - UefiMemoryBase) ||
+      ((Base < UefiMemoryBase + UefiMemorySize) && (UefiMemoryBase < Top)) ||
+      !ReserveMemoryRegion (Base, (UINT32)AURA_J813_MTP_RESERVED_SIZE))
+  {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: active J813 MTP conflicts with guest memory\n"));
+    return EFI_COMPROMISED_DATA;
+  }
+  DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved active J813 MTP [0x%Lx, 0x%Lx)\n", Base, Top));
+  return EFI_SUCCESS;
+}
+
+//
+// J813 G17 local-memory pool (AcpiPlatformDxe/FAILURE-MODES-J813-GPU-POOL.md).
+//
+STATIC CONST EFI_GUID  mAuraJ813GpuPoolHobGuid = AURA_J813_GPU_POOL_HOB_GUID;
+
+STATIC_ASSERT (
+  AURA_J813_GPU_POOL_SIZE <= MAX_UINT32,
+  "ReserveMemoryRegion() takes a UINT32 size; a larger pool would be truncated"
+  );
+STATIC_ASSERT (
+  (AURA_J813_GPU_POOL_SIZE % AURA_J813_GPU_POOL_ALIGNMENT) == 0,
+  "the pool's top must be as aligned as its base"
+  );
+
+// The initial UEFI region, the FD and iBoot's two TZ carveouts.
+#define GPU_POOL_FORBIDDEN_MAX  4
+
+typedef struct {
+  UINT64    Base;
+  UINT64    Top;
+} GPU_POOL_RANGE;
+
+// A property of exactly four bytes, little-endian.
+STATIC BOOLEAN
+GpuPoolChosenU32 (
+  IN  dt_node_t    *Chosen,
+  IN  CONST CHAR8  *Name,
+  OUT UINT32       *Value
+  )
+{
+  CONST UINT8  *Bytes;
+  size_t       Length;
+
+  Length = 0;
+  Bytes  = dt_prop (Chosen, Name, &Length);
+  if ((Bytes == NULL) || (Length != sizeof (UINT32))) {
+    return FALSE;
+  }
+
+  *Value = (UINT32)Bytes[0] | ((UINT32)Bytes[1] << 8) |
+           ((UINT32)Bytes[2] << 16) | ((UINT32)Bytes[3] << 24);
+  return TRUE;
+}
+
+// The pool exists only in images built for it, on a J813 whose host turned
+// the unified display key on: the rule AuraJ813UnifiedDisplay.c and
+// AuraG17GpuDevice.c apply in DXE.  The gate is read before the ADT, so a
+// key-off boot reads nothing more than it did.
+STATIC BOOLEAN
+GpuPoolSelected (
+  VOID
+  )
+{
+  dt_node_t  *Chosen;
+  UINT32     Value;
+
+  if (!FixedPcdGetBool (PcdAppleJ813GpuLocalPool) ||
+      !FixedPcdGetBool (PcdAppleJ813UnifiedDisplay))
+  {
+    return FALSE;
+  }
+
+  Chosen = dt_get ("/chosen");
+  return (BOOLEAN)((Chosen != NULL) &&
+                   GpuPoolChosenU32 (Chosen, AURA_J813_GPU_POOL_UNIFIED_MARKER, &Value) &&
+                   (Value == 1) &&
+                   GpuPoolChosenU32 (Chosen, "chip-id", &Value) && (Value == 0x8142) &&
+                   GpuPoolChosenU32 (Chosen, "board-id", &Value) && (Value == 0x24));
+}
+
+// iBoot's TZ carveouts, the ranges Aura unmaps from the guest's stage 2
+// (Aura mcc.c reads the same two properties).  An absent node lists none; a
+// present entry that is not 16 bytes, or wraps, makes the pool doubtful.
+STATIC BOOLEAN
+GpuPoolCarveouts (
+  IN OUT GPU_POOL_RANGE  *Ranges,
+  IN OUT UINTN           *Count
+  )
+{
+  STATIC CONST CHAR8  *Names[] = { "region-id-2", "region-id-4" };
+  dt_node_t           *Node;
+  CONST UINT8         *Bytes;
+  size_t              Length;
+  UINT64              Base;
+  UINT64              Size;
+  UINTN               Index;
+  UINTN               Byte;
+
+  Node = dt_get ("/chosen/carveout-memory-map");
+  if (Node == NULL) {
+    return TRUE;
+  }
+
+  for (Index = 0; Index < ARRAY_SIZE (Names); Index++) {
+    Length = 0;
+    Bytes  = dt_prop (Node, Names[Index], &Length);
+    if (Bytes == NULL) {
+      continue;
+    }
+
+    if ((Length != 2 * sizeof (UINT64)) || (*Count >= GPU_POOL_FORBIDDEN_MAX)) {
+      return FALSE;
+    }
+
+    Base = 0;
+    Size = 0;
+    for (Byte = 0; Byte < sizeof (UINT64); Byte++) {
+      Base |= (UINT64)Bytes[Byte] << (8 * Byte);
+      Size |= (UINT64)Bytes[sizeof (UINT64) + Byte] << (8 * Byte);
+    }
+
+    if (Base > MAX_UINT64 - Size) {
+      return FALSE;
+    }
+
+    Ranges[*Count].Base = Base;
+    Ranges[*Count].Top  = Base + Size;
+    (*Count)++;
+  }
+
+  return TRUE;
+}
+
+// Carve the pool out of guest RAM before DXE sees it, as
+// EFI_RESOURCE_MEMORY_RESERVED: the DXE core makes that GCD Reserved and the
+// memory map EfiReservedMemoryType, so neither UEFI nor Windows allocates it.
+// It is the highest AURA_J813_GPU_POOL_ALIGNMENT-aligned window inside one
+// system-memory resource HOB, after every other hole is punched (boot
+// handoff, MTP, CPU carveouts, appended ramdisk), that misses the initial
+// UEFI region, the FD and the TZ carveouts.  Guest RAM is the range Aura maps
+// identity in its stage 2.  Finding none is not fatal: there is then no pool
+// and no HOB, and DXE withholds AURA8171.
+STATIC VOID
+ReserveGpuLocalPool (
+  IN EFI_PHYSICAL_ADDRESS SystemMemoryTop,
+  IN EFI_PHYSICAL_ADDRESS FdTop,
+  IN EFI_PHYSICAL_ADDRESS UefiMemoryBase,
+  IN UINT64               UefiMemorySize
+  )
+{
+  GPU_POOL_RANGE        Forbidden[GPU_POOL_FORBIDDEN_MAX];
+  UINTN                 Count;
+  UINTN                 Index;
+  EFI_PEI_HOB_POINTERS  NextHob;
+  AURA_J813_GPU_POOL    Pool;
+  UINT64                SystemMemoryBase;
+  UINT64                Start;
+  UINT64                End;
+  UINT64                Top;
+  UINT64                Lowest;
+  UINT64                Best;
+  BOOLEAN               Found;
+
+  if (!GpuPoolSelected ()) {
+    return;
+  }
+
+  Count = 0;
+  Forbidden[Count].Base = UefiMemoryBase;
+  Forbidden[Count].Top  = UefiMemoryBase + UefiMemorySize;
+  Count++;
+  Forbidden[Count].Base = PcdGet64 (PcdFdBaseAddress);
+  Forbidden[Count].Top  = FdTop;
+  Count++;
+  if ((UefiMemorySize > MAX_UINT64 - UefiMemoryBase) ||
+      !GpuPoolCarveouts (Forbidden, &Count))
+  {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: J813 GPU pool: carveout list malformed; pool withheld\n"));
+    return;
+  }
+
+  SystemMemoryBase = PcdGet64 (PcdSystemMemoryBase);
+  Found            = FALSE;
+  Best             = 0;
+  NextHob.Raw      = GetHobList ();
+  while ((NextHob.Raw = GetNextHob (EFI_HOB_TYPE_RESOURCE_DESCRIPTOR, NextHob.Raw)) != NULL) {
+    if (NextHob.ResourceDescriptor->ResourceType == EFI_RESOURCE_SYSTEM_MEMORY) {
+      // Only guest RAM: a HOB is never wider, but the pool must not be.
+      Start = NextHob.ResourceDescriptor->PhysicalStart;
+      End   = Start + NextHob.ResourceDescriptor->ResourceLength;
+      if (Start < SystemMemoryBase) {
+        Start = SystemMemoryBase;
+      }
+
+      if (End > SystemMemoryTop) {
+        End = SystemMemoryTop;
+      }
+
+      Top = End & ~(AURA_J813_GPU_POOL_ALIGNMENT - 1);
+      // Each pass either takes the window [Top - SIZE, Top) or drops Top
+      // below the lowest forbidden range over it, which then cannot overlap
+      // again: at most GPU_POOL_FORBIDDEN_MAX + 1 passes.
+      while ((Top > Start) && (Top - Start >= AURA_J813_GPU_POOL_SIZE)) {
+        Lowest = Top;
+        for (Index = 0; Index < Count; Index++) {
+          if ((Forbidden[Index].Base < Forbidden[Index].Top) &&
+              (Forbidden[Index].Base < Top) &&
+              (Top - AURA_J813_GPU_POOL_SIZE < Forbidden[Index].Top) &&
+              (Forbidden[Index].Base < Lowest))
+          {
+            Lowest = Forbidden[Index].Base;
+          }
+        }
+
+        if (Lowest == Top) {
+          if (!Found || (Top - AURA_J813_GPU_POOL_SIZE > Best)) {
+            Best  = Top - AURA_J813_GPU_POOL_SIZE;
+            Found = TRUE;
+          }
+
+          break;
+        }
+
+        Top = Lowest & ~(AURA_J813_GPU_POOL_ALIGNMENT - 1);
+      }
+    }
+
+    NextHob.Raw = GET_NEXT_HOB (NextHob);
+  }
+
+  if (!Found) {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: J813 GPU pool: no aligned 1 GiB window in guest RAM; pool withheld\n"));
+    return;
+  }
+
+  if (!ReserveMemoryRegion (Best, (UINT32)AURA_J813_GPU_POOL_SIZE)) {
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: J813 GPU pool: 0x%lx is not inside one RAM HOB; pool withheld\n", Best));
+    return;
+  }
+
+  Pool.Signature       = AURA_J813_GPU_POOL_SIGNATURE;
+  Pool.Version         = AURA_J813_GPU_POOL_VERSION;
+  Pool.StructureSize   = sizeof (Pool);
+  Pool.Base            = Best;
+  Pool.Size            = AURA_J813_GPU_POOL_SIZE;
+  Pool.GuestMemoryBase = SystemMemoryBase;
+  Pool.GuestMemoryTop  = SystemMemoryTop;
+  Pool.Reserved        = 0;
+  if (BuildGuidDataHob (&mAuraJ813GpuPoolHobGuid, &Pool, sizeof (Pool)) == NULL) {
+    // The range stays reserved and unpublished (failure mode G10).
+    DEBUG ((DEBUG_ERROR, "MemoryInitPeiLib: J813 GPU pool: HOB allocation failed; AURA8171 will be withheld\n"));
+    return;
+  }
+
+  DEBUG ((DEBUG_INFO, "MemoryInitPeiLib: reserved J813 GPU local pool [0x%lx, 0x%lx)\n",
+          Best, Best + AURA_J813_GPU_POOL_SIZE));
+}
 
 //Borrowed from ArmPlatformPkg
 EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 UefiMemorySize)
@@ -162,6 +529,7 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
   UINT64                              AppendedReservationSize;
   EFI_PHYSICAL_ADDRESS                AppendedTop;
   NTASI_APPENDED_RAMDISK_LOCATION     AppendedLocation;
+  EFI_STATUS                         Status;
 
   // build up virtual memory map
   BuildVirtualMemoryMap(&MemoryTable);
@@ -391,6 +759,19 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
   }
 
 
+
+  Status = ReserveBootHandoff (SystemMemoryTop, FdTop, UefiMemoryBase, UefiMemorySize);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = ReserveMtpHandoff (SystemMemoryTop, FdTop, UefiMemoryBase, UefiMemorySize);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  // Last: every other hole must already be punched.
+  ReserveGpuLocalPool (SystemMemoryTop, FdTop, UefiMemoryBase, UefiMemorySize);
 
   // Build Memory Allocation Hob
   InitMmu (MemoryTable);

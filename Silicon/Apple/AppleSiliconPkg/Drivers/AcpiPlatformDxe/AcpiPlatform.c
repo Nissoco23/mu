@@ -39,6 +39,8 @@
 #include <Drivers/NtasiMadtTrim.h>
 #include <IndustryStandard/WirelessHandoff.h>
 #include <IndustryStandard/GpuBackingPool.h>
+#include <IndustryStandard/AuraN1Handoff.h>
+#include <Library/IoLib.h>
 #include <Drivers/AppleAnsHardware.h>
 //
 // Moved out of this directory on 2026-07-30 so AppleNANDStorageDxe can share
@@ -48,6 +50,8 @@
 //
 #include <Drivers/AppleAnsPmgrDomain.h>
 #include <Drivers/NtasiMemoryMapDump.h>
+#include "AuraG17GpuDevice.h"
+#include "AuraJ813DisplayDevice.h"
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 #define APPLE_ANS_ACPI_OEM_TABLE_ID  "APPLEANS"
@@ -370,14 +374,23 @@ NtasiInstallDisplayTable (
 #if NTASI_ENABLE_DISPLAY_INTERRUPTS
   {
     UINT32  Interrupts[] = { 911, 932, 933, 934, 935 };
+    UINTN   IrqIndex;
 
-    Status = AmlCodeGenRdInterrupt (
-               TRUE, FALSE, FALSE, FALSE,
-               Interrupts, (UINT8)ARRAY_SIZE (Interrupts),
-               CrsNode, NULL
-               );
-    if (EFI_ERROR (Status)) {
-      goto Exit;
+    //
+    // One single-vector Extended Interrupt descriptor per vector.
+    // AmlCodeGenRdInterrupt (DynamicTablesPkg AmlLib, unfixed in Microsoft's
+    // mu_silicon_arm_tiano and mu_basecore) builds a one-vector descriptor on
+    // the stack, so any IrqCount above 1 overruns it.
+    //
+    for (IrqIndex = 0; IrqIndex < ARRAY_SIZE (Interrupts); IrqIndex++) {
+      Status = AmlCodeGenRdInterrupt (
+                 TRUE, FALSE, FALSE, FALSE,
+                 &Interrupts[IrqIndex], 1,
+                 CrsNode, NULL
+                 );
+      if (EFI_ERROR (Status)) {
+        goto Exit;
+      }
     }
   }
 #endif
@@ -1882,32 +1895,37 @@ NtasiInstallGpuTable (
     // whole device rather than just the completion path.
     //
     UINT32  DisplayInterrupts[] = { 911, 932, 933, 934, 935 };
+    UINTN   IrqIndex;
 
     //
-    // One descriptor carrying five vectors. AmlCodeGenRdInterrupt sizes and
-    // allocates the variable-length Extended Interrupt descriptor for exactly
-    // this case; before that was fixed it built the fixed-size struct on the
-    // stack and any IrqCount > 1 smashed it (measured: firmware hung with CPU0
-    // in a branch-to-self dead loop).
+    // Five single-vector Extended Interrupt descriptors, one per vector.
+    // AmlCodeGenRdInterrupt builds a fixed-size one-vector descriptor on the
+    // stack, so any IrqCount > 1 smashes it (measured: firmware hung with CPU0
+    // in a branch-to-self dead loop). An aurora-silicon fork of
+    // mu_silicon_arm_tiano carried a fix (0d230a077543); Microsoft's AmlLib,
+    // which every submodule now pins, does not have it.
     //
-    // The ACPI driver expands this into five CmResourceTypeInterrupt partial
-    // descriptors and the display resource validator normalises by value, not
-    // position, so the grouping is not load-bearing -- correctness of the
-    // emitted descriptor is.
+    // The ACPI driver expands interrupt descriptors into one
+    // CmResourceTypeInterrupt partial descriptor per vector either way, and
+    // the display resource validator normalises by value, not position, so
+    // the grouping is not load-bearing -- correctness of the emitted
+    // descriptors is.
     //
-    Status = AmlCodeGenRdInterrupt (
-               TRUE,                              // ResourceConsumer
-               FALSE,                             // EdgeTriggered -> Level
-               FALSE,                             // ActiveLow -> ActiveHigh
-               FALSE,                             // Shared -> Exclusive
-               DisplayInterrupts,
-               (UINT8)ARRAY_SIZE (DisplayInterrupts),
-               CrsNode,
-               NULL
-               );
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "AppleAgxWddm: DCP interrupt descriptors refused: %r; NTAS0024 withheld\n", Status));
-      goto Exit;
+    for (IrqIndex = 0; IrqIndex < ARRAY_SIZE (DisplayInterrupts); IrqIndex++) {
+      Status = AmlCodeGenRdInterrupt (
+                 TRUE,                              // ResourceConsumer
+                 FALSE,                             // EdgeTriggered -> Level
+                 FALSE,                             // ActiveLow -> ActiveHigh
+                 FALSE,                             // Shared -> Exclusive
+                 &DisplayInterrupts[IrqIndex],
+                 1,
+                 CrsNode,
+                 NULL
+                 );
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "AppleAgxWddm: DCP interrupt descriptors refused: %r; NTAS0024 withheld\n", Status));
+        goto Exit;
+      }
     }
   }
 #endif
@@ -2735,8 +2753,11 @@ NtasiInstallMediaDevice (
   }
 
   //
-  // Interrupts LAST, after every memory window, as one descriptor carrying the
-  // whole vector list -- byte-for-byte the shape the ASL specs compile to.
+  // Interrupts LAST, after every memory window, as one single-vector
+  // descriptor per vector -- the shape the ASL specs in AcpiReference/Media
+  // now spell out. AmlCodeGenRdInterrupt overruns its stack descriptor for
+  // IrqCount > 1 (Microsoft's AmlLib has no fix), and the ACPI driver expands
+  // a multi-vector descriptor into the same per-vector partial descriptors.
   //
   // The ordering is not cosmetic.  All three drivers count memory descriptors
   // in their own index space while handling interrupts in a separate branch,
@@ -2780,24 +2801,26 @@ NtasiInstallMediaDevice (
       Irqs[Index] = Device->Interrupts[Index];
     }
 
-    Status = AmlCodeGenRdInterrupt (
-               TRUE,                                  // ResourceConsumer
-               FALSE,                                 // EdgeTriggered -> Level
-               FALSE,                                 // ActiveLow -> ActiveHigh
-               FALSE,                                 // Shared -> Exclusive
-               Irqs,
-               (UINT8)Device->InterruptCount,
-               CrsNode,
-               NULL
-               );
-    if (EFI_ERROR (Status)) {
-      DEBUG ((
-        DEBUG_ERROR,
-        "AppleMedia ACPI: %a interrupt list refused: %r; device withheld\n",
-        Device->DeviceName,
-        Status
-        ));
-      goto Exit;
+    for (Index = 0; Index < Device->InterruptCount; Index++) {
+      Status = AmlCodeGenRdInterrupt (
+                 TRUE,                                  // ResourceConsumer
+                 FALSE,                                 // EdgeTriggered -> Level
+                 FALSE,                                 // ActiveLow -> ActiveHigh
+                 FALSE,                                 // Shared -> Exclusive
+                 &Irqs[Index],
+                 1,
+                 CrsNode,
+                 NULL
+                 );
+      if (EFI_ERROR (Status)) {
+        DEBUG ((
+          DEBUG_ERROR,
+          "AppleMedia ACPI: %a interrupt list refused: %r; device withheld\n",
+          Device->DeviceName,
+          Status
+          ));
+        goto Exit;
+      }
     }
   }
 
@@ -3672,6 +3695,40 @@ AcpiPlatformInstallAppleAnsTable (
     return EFI_DEVICE_ERROR;
   }
 
+  // Match the working AppleNANDStorageDxe selection. T8142's ANS reg[3]
+  // aperture does not contain standard CC/CSTS/AQA/ASQ/ACQ registers; reg[9]
+  // must be a separate fourth Windows resource. A zero-length ADT marker
+  // cannot serve as a reliable value-pointer test for this required BAR.
+  // Other SoCs keep the reg[9] presence test above; on T8142 the BAR is
+  // required, page aligned and disjoint from resources 0..2.
+#if defined (SILICON_PLATFORM) && (SILICON_PLATFORM == 8142)
+  SecureNvmeBar = TRUE;
+  {
+    UINT64  OtherBase[3] = { CpuBase, NvmeBase, SartBase };
+    UINT64  OtherSize[3] = { CpuSize, NvmeSize, SartSize };
+    UINTN   Index;
+
+    if ((SartVersion != 3) ||
+        (dt_node_reg (AnsNode, 9, &NvmeStandardBase, &NvmeStandardSize) != 0) ||
+        (NvmeStandardBase == 0) ||
+        (((NvmeStandardBase | NvmeStandardSize) & 0xFFF) != 0) ||
+        !AppleAnsMmioRangeValid (NvmeStandardBase, NvmeStandardSize, APPLE_ANS_NVME_SECURE_MIN_SIZE))
+    {
+      DEBUG ((DEBUG_ERROR, "AppleANS ACPI: invalid or missing T8142 secure NVMe reg[9]; ANS0 withheld\n"));
+      return EFI_DEVICE_ERROR;
+    }
+
+    for (Index = 0; Index < 3; Index++) {
+      if ((NvmeStandardBase <= OtherBase[Index] + OtherSize[Index] - 1) &&
+          (OtherBase[Index] <= NvmeStandardBase + NvmeStandardSize - 1))
+      {
+        DEBUG ((DEBUG_ERROR, "AppleANS ACPI: secure NVMe reg[9] overlaps resource %u; ANS0 withheld\n", (UINT32)Index));
+        return EFI_DEVICE_ERROR;
+      }
+    }
+  }
+#endif
+
   Status = AmlCodeGenDefinitionBlock (
              "SSDT",
              APPLE_ANS_ACPI_OEM_ID,
@@ -3779,7 +3836,8 @@ AcpiPlatformInstallAppleAnsTable (
   // opposed to "grant this device exclusive ownership of these bytes".
   //
   // ABI NOTE: this changes NTAS2003's _CRS from seven memory resources to
-  // three.
+  // three on older chips. T8142's fourth range above is the separate standard
+  // NVMe register BAR, not one of the retired PMGR-word resource claims.
   //
   // UPDATED 2026-07-31: the "nothing consumes the old layout today" note that
   // used to sit here was true when written and stopped being true the moment
@@ -4456,6 +4514,213 @@ AppleAcpiTrimMadtToAdt (
 //   return EFI_UNSUPPORTED;
 // }
 
+STATIC
+EFI_STATUS
+AppleApplyUsbDisabledPolicy (
+  IN OUT EFI_ACPI_COMMON_HEADER  **Table
+  )
+{
+  EFI_ACPI_DESCRIPTION_HEADER  *Header = (EFI_ACPI_DESCRIPTION_HEADER *)*Table;
+  EFI_ACPI_DESCRIPTION_HEADER  *Updated = NULL;
+  AML_ROOT_NODE_HANDLE          Root = NULL;
+  AML_NODE_HANDLE               Policy = NULL;
+  CONST VOID                   *Property;
+  size_t                        Length;
+  UINT32                        Disabled;
+  EFI_STATUS                    Status;
+
+  // Other platform tables retain their existing publication policy.
+  if ((Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')) ||
+      (CompareMem (&Header->OemTableId, "J813", 4) != 0))
+  {
+    return EFI_SUCCESS;
+  }
+
+  Property = dt_get_prop ("/chosen", "aura,windows-usb-disabled", &Length);
+  if (Property == NULL) {
+    return EFI_SUCCESS;
+  }
+  if (Length != sizeof (Disabled)) {
+    return EFI_COMPROMISED_DATA;
+  }
+  CopyMem (&Disabled, Property, sizeof (Disabled));
+  if (Disabled != 1) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  Status = AmlParseDefinitionBlock (Header, &Root);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  Status = AmlFindNode (Root, "\\_SB.AUSD", &Policy);
+  if (EFI_ERROR (Status) || (Policy == NULL)) {
+    Status = EFI_COMPROMISED_DATA;
+    goto Done;
+  }
+  Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)Policy, 1);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  Status = AmlSerializeDefinitionBlock (Root, &Updated);
+  if (!EFI_ERROR (Status)) {
+    gBS->FreePool (*Table);
+    *Table = (EFI_ACPI_COMMON_HEADER *)Updated;
+    Updated = NULL;
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura USB: explicit disabled policy; XHC0/XHC1 withheld\n"));
+  }
+
+Done:
+  if (Updated != NULL) {
+    gBS->FreePool (Updated);
+  }
+  if (Root != NULL) {
+    AmlDeleteTree (Root);
+  }
+  return Status;
+}
+
+// The dedicated J813 manual-DVFS owner is absent unless Aura explicitly
+// transfers ownership. Legacy and malformed markers never enable it.
+STATIC
+BOOLEAN
+AppleCpuFreqTableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  CONST VOID  *Property;
+  size_t       Length;
+  UINT32       Value;
+
+  if (Size < sizeof (*Table)) {
+    return FALSE;
+  }
+  if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+      (CompareMem (&Table->OemTableId, "J813CPUF", 8) != 0))
+  {
+    return TRUE;
+  }
+  Property = dt_get_prop ("/chosen", "aura,windows-cpufreq-v1", &Length);
+  if ((Property == NULL) || (Length != sizeof (Value))) {
+    return FALSE;
+  }
+  CopyMem (&Value, Property, sizeof (Value));
+  if (Value != 1) {
+    return FALSE;
+  }
+  Property = dt_get_prop ("/chosen", "chip-id", &Length);
+  if ((Property == NULL) || (Length != sizeof (Value))) {
+    return FALSE;
+  }
+  CopyMem (&Value, Property, sizeof (Value));
+  if (Value != 0x8142) {
+    return FALSE;
+  }
+  Property = dt_get_prop ("/chosen", "board-id", &Length);
+  if ((Property == NULL) || (Length != sizeof (Value))) {
+    return FALSE;
+  }
+  CopyMem (&Value, Property, sizeof (Value));
+  if (Value != 0x24) {
+    return FALSE;
+  }
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: J813 manual ownership; publishing AURA8142\n"));
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+AppleMtpTableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  CONST VOID  *Property;
+  size_t       Length;
+  UINT32       Disabled;
+
+  if (Size < sizeof (*Table)) {
+    return FALSE;
+  }
+  if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+      (CompareMem (&Table->OemTableId, "J813MTP", 8) != 0))
+  {
+    return TRUE;
+  }
+
+  Property = dt_get_prop ("/chosen", "aura,windows-mtp-disabled", &Length);
+  if (Property == NULL) {
+    // Legacy m1n1 provides the established handoff without an Aura marker.
+    return TRUE;
+  }
+  if (Length != sizeof (Disabled)) {
+    DEBUG ((DEBUG_ERROR, "Aura MTP: malformed handoff policy; MTP0 withheld\n"));
+    return FALSE;
+  }
+  CopyMem (&Disabled, Property, sizeof (Disabled));
+  if (Disabled != 0) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura MTP: handoff unavailable (%u); MTP0 withheld\n", Disabled));
+    return FALSE;
+  }
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura MTP: prepared handoff; publishing MTP0\n"));
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+AppleN1TableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  CONST VOID             *Record;
+  CONST VOID             *Property;
+  size_t                  Length;
+  UINT32                  Chip;
+  UINT32                  Board;
+  struct aura_n1_reader   Reader = { NULL, AuraN1Read32 };
+  int                     Result;
+
+  if ((Size < sizeof (*Table)) ||
+      (CompareMem (&Table->OemTableId, AURA_N1_ACPI_TABLE_ID, 8) != 0))
+  {
+    return TRUE;
+  }
+
+  if (!FixedPcdGetBool (PcdAppleN1BusHandoff)) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura N1: profile disabled; AURA8130 withheld\n"));
+    return FALSE;
+  }
+
+  // Property lookup and byte validation happen before the first MMIO read.
+  // Absence of the record never authorizes probing a powered-down controller.
+  Record = dt_get_prop ("/chosen", AURA_N1_HANDOFF_PROPERTY, &Length);
+  if ((Record == NULL) || (Length != AURA_N1_HANDOFF_BYTES)) {
+    DEBUG ((DEBUG_ERROR, "Aura N1: no valid-sized handoff; AURA8130 withheld\n"));
+    return FALSE;
+  }
+
+  Property = dt_get_prop ("/chosen", "chip-id", &Length);
+  if ((Property == NULL) || (Length != sizeof (Chip))) {
+    return FALSE;
+  }
+  CopyMem (&Chip, Property, sizeof (Chip));
+  Property = dt_get_prop ("/chosen", "board-id", &Length);
+  if ((Property == NULL) || (Length != sizeof (Board))) {
+    return FALSE;
+  }
+  CopyMem (&Board, Property, sizeof (Board));
+
+  Result = aura_n1_validate (Record, AURA_N1_HANDOFF_BYTES, Chip, Board, &Reader);
+  if (Result != 0) {
+    DEBUG ((DEBUG_ERROR, "Aura N1: handoff/readback rejected (%d); AURA8130 withheld\n", Result));
+    return FALSE;
+  }
+
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura N1: cold ROM and clean SID0 verified; publishing AURA8130\n"));
+  return TRUE;
+}
+
 /**
   Entrypoint of Acpi Platform driver.
 
@@ -4534,6 +4799,34 @@ AcpiPlatformEntryPoint (
 
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
       ASSERT (Size >= TableSize);
+
+      // A withheld table is released and skipped like any other: the next
+      // ReadSection must allocate afresh (CurrentTable == NULL) and read the
+      // next instance.  Without both it re-read this instance into the freed
+      // buffer and freed it again (boot 145, DxeCore Pool.c assert).
+      if (!AppleCpuFreqTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size)) {
+        gBS->FreePool (CurrentTable);
+        CurrentTable = NULL;
+        Instance++;
+        continue;
+      }
+      if (!AppleN1TableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleMtpTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleG17GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
+      {
+        gBS->FreePool (CurrentTable);
+        CurrentTable = NULL;
+        Instance++;
+        continue;
+      }
+      Status = AppleApplyUsbDisabledPolicy (&CurrentTable);
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "Aura USB: policy rejected; DSDT publication aborted: %r\n", Status));
+        gBS->FreePool (CurrentTable);
+        return EFI_ABORTED;
+      }
+      TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
 
       //
       // Checksum ACPI table

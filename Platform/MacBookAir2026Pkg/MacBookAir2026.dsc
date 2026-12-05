@@ -50,6 +50,21 @@
   DEFINE NTASI_ANS_DXE_BRINGUP = FALSE
   DEFINE NTASI_ANS_PUBLISH_BLOCK_IO = FALSE
   DEFINE NTASI_ANS_PRESERVE_FOR_OS = FALSE
+  # Runtime Aura descriptor/readback is also mandatory; this only permits it.
+  DEFINE NTASI_ENABLE_N1_BUS = FALSE
+  DEFINE NTASI_AURA_WINDOWS = FALSE
+  # Publishes the J813 G17 GPU device for the AppleAgxWddm boot probe.
+  DEFINE NTASI_G17_GPU_PROBE = FALSE
+  # Publishes the J813 DCP device for the standalone AppleDisplay driver.
+  DEFINE NTASI_J813_DISPLAY_DEVICE = FALSE
+  # Allows the host's /chosen aura,windows-unified-display-v1 marker to select
+  # the unified GPU+panel device (AURA8171) instead of AURA8170 + AURA8180.
+  # Without the marker the image publishes the legacy pair, as before.
+  DEFINE NTASI_J813_UNIFIED_DISPLAY = FALSE
+  # With the unified marker set, reserves 1 GiB of guest RAM for the G17
+  # driver's local segment and publishes it as AURA8171's 17th resource.
+  # Needs a driver that accepts 17 resources; off, nothing changes.
+  DEFINE NTASI_J813_GPU_LOCAL_POOL = FALSE
   # Enabling the storage features disables the interactive MTP survey. Its
   # eight-second delay loop depends on the guest counter path and can dominate
   # or stall supervised T8142 boots before ANS is dispatched.
@@ -82,6 +97,11 @@
 
 
 [PcdsFixedAtBuild.common]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff|$(NTASI_ENABLE_N1_BUS)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleG17GpuProbe|$(NTASI_G17_GPU_PROBE)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813DisplayDevice|$(NTASI_J813_DISPLAY_DEVICE)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813UnifiedDisplay|$(NTASI_J813_UNIFIED_DISPLAY)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813GpuLocalPool|$(NTASI_J813_GPU_LOCAL_POOL)
   #
   # Do not reset when the MemoryTypeInformation variable changes.
   #
@@ -217,6 +237,7 @@ J813BoardPkg/AcpiTables/DeviceAcpiTables.inf
 #
 MdeModulePkg/Application/HelloWorld/HelloWorld.inf
 AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
+AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
 
 #
 # Deliberately after the !includes: the last assignment wins, and the family
@@ -253,3 +274,15 @@ AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
 #
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|1
+  # Use Aurora Silicon Gaming UEFI BIOS (8F3C9A10-4D2B-4E7A-91C5-3A8E7D2F01B4)
+  # as the interactive Boot Manager Menu / Firmware Setup UI on J813.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
+  gAppleSiliconPkgTokenSpaceGuid.PcdUIApplicationFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
+!ifdef $(AURORA_BOOT_TO_BIOS)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|$(AURORA_BOOT_TO_BIOS)
+!endif
+
+!if $(NTASI_AURA_WINDOWS) == TRUE
+  [LibraryClasses.AARCH64]
+    CpuExceptionHandlerLib|AppleSiliconPkg/Library/AuraArmExceptionLib/AuraArmExceptionLib.inf
+!endif

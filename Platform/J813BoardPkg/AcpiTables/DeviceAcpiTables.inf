@@ -20,8 +20,19 @@
 [Sources]
   DBG2.aslc
   DSDT.asl
+  FADT.aslc
+  KBL.asl
   MTP.asl
   SMCG.asl
+  N1.asl
+  CPUF.asl
+  GPU.asl
+  GPUF.asl
+  GPUP.asl
+  DISP.asl
+  ISP.asl
+  ANE.asl
+  SENS.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec

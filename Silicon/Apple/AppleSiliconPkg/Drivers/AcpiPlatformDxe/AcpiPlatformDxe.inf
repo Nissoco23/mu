@@ -25,6 +25,14 @@
 [Sources]
   AcpiPlatform.c
   NtasiGpuReservationGuard.h
+  AuraN1Handoff.c
+  AuraN1Read.c
+  AuraG17GpuDevice.c
+  AuraG17GpuDevice.h
+  AuraJ813DisplayDevice.c
+  AuraJ813DisplayDevice.h
+  AuraJ813UnifiedDisplay.c
+  AuraJ813UnifiedDisplay.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -34,6 +42,7 @@
   DynamicTablesPkg/DynamicTablesPkg.dec
 
 [LibraryClasses]
+  ArmHvcLib
   UefiLib
   PcdLib
   DebugLib
@@ -87,6 +96,11 @@
   # PcdSystemMemorySize's ceiling from a stale hardcoded constant. See
   # NtasiDerivePhysicalDramWindow() in AcpiPlatform.c.
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer              ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff             ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleG17GpuProbe              ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813DisplayDevice        ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813UnifiedDisplay       ## CONSUMES
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813GpuLocalPool         ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableBase ## CONSUMES
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleWirelessDartPageTableSize ## CONSUMES
 
