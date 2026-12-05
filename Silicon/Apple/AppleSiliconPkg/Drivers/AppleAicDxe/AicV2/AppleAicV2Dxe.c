@@ -75,10 +75,18 @@ AppleAicV2TimerReflectionActive (
     VOID
     )
 {
-    UINT64 CurrentEl;
+    STATIC BOOLEAN  Checked = FALSE;
+    STATIC BOOLEAN  Active  = FALSE;
 
-    __asm__ __volatile__ ("mrs %0, CurrentEL" : "=r" (CurrentEl));
-    return ((CurrentEl >> 2) & 3) == 1;
+    if (!Checked) {
+        UINT64  CurrentEl;
+
+        __asm__ __volatile__ ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+        Active  = (((CurrentEl >> 2) & 3) == 1);
+        Checked = TRUE;
+    }
+
+    return Active;
 }
 
 STATIC VOID

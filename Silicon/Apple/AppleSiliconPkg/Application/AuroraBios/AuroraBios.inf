@@ -37,6 +37,7 @@
 
 [LibraryClasses]
   AppleDTLib
+  ArmHvcLib
   BaseLib
   BaseMemoryLib
   CacheMaintenanceLib

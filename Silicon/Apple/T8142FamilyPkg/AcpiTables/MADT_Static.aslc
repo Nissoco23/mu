@@ -58,16 +58,11 @@
 }
 
 //
-// The PMU interrupt (FIQ) indices for T8142 are not known yet. The T8132 device
-// tree expresses them as AIC_CPU_PMU_E / AIC_CPU_PMU_P fiq-index affinities
-// rather than plain numbers, and we have not read them off J704 hardware.
+// Assign standard ARM GICv3 PMU overflow PPI 23 (unused by GTDT timers
+// 17/18/26/28 and VGIC maintenance 25). Windows ARM64 Hyper-V (hvaa64.exe)
+// validates that every MADT GICC PerformanceInterruptGsiv is a PPI in [16..31].
 //
-// 0 means "no PMU interrupt", which is the honest representation. Do not copy
-// the values from T810XFamilyPkg -- those are for a different SoC (and contain
-// duplicates that look like typos). Fill this in once m1n1 can dump the AIC
-// affinity nodes.
-//
-#define T8142_PMU_IRQ_UNKNOWN 0
+#define T8142_PMU_IRQ_UNKNOWN 23
 
 #pragma pack (1)
 
