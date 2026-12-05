@@ -32,6 +32,7 @@
   DISP.asl
   ISP.asl
   ANE.asl
+  SENS.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec
