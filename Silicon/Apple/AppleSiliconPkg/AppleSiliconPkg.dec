@@ -140,6 +140,10 @@
   # before continuing to the OS. FALSE preserves instant unattended boot.
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|FALSE|BOOLEAN|0x00004735
 
+  # Exclusive J516c unified GPU+panel resource owner (AURA6031 / GPUF.asl):
+  # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|FALSE|BOOLEAN|0x00004790
+
   # Stack stuff (128k stack by default)
   #Fallback stack base in case ModuleEntryPoint setup won't work.
   gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackBase|0x0|UINT64|0x0000440b

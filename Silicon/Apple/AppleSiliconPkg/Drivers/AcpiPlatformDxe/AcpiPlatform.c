@@ -52,6 +52,7 @@
 #include <Drivers/NtasiMemoryMapDump.h>
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813DisplayDevice.h"
+#include "AuraJ516cGpuDevice.h"
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 #define APPLE_ANS_ACPI_OEM_TABLE_ID  "APPLEANS"
@@ -4643,7 +4644,8 @@ AppleMtpTableAdmitted (
     return FALSE;
   }
   if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
-      (CompareMem (&Table->OemTableId, "J813MTP", 8) != 0))
+      ((CompareMem (&Table->OemTableId, "J813MTP", 8) != 0) &&
+       (CompareMem (&Table->OemTableId, "J516MTP", 8) != 0)))
   {
     return TRUE;
   }
@@ -4720,7 +4722,6 @@ AppleN1TableAdmitted (
   DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura N1: cold ROM and clean SID0 verified; publishing AURA8130\n"));
   return TRUE;
 }
-
 /**
   Entrypoint of Acpi Platform driver.
 
@@ -4749,10 +4750,13 @@ AcpiPlatformEntryPoint (
   UINT32                         FvStatus;
   UINTN                          TableSize;
   UINTN                          Size;
+  UINT32                         Signature;
+  BOOLEAN                        BoardFadtInstalled;
 
-  Instance     = 0;
-  CurrentTable = NULL;
-  TableHandle  = 0;
+  Instance           = 0;
+  CurrentTable       = NULL;
+  TableHandle        = 0;
+  BoardFadtInstalled = FALSE;
 
   DEBUG((DEBUG_ERROR, "%a: AcpiPlatform driver started\n", __FUNCTION__));
 
@@ -4799,6 +4803,7 @@ AcpiPlatformEntryPoint (
 
       TableSize = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Length;
       ASSERT (Size >= TableSize);
+      Signature = ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature;
 
       // A withheld table is released and skipped like any other: the next
       // ReadSection must allocate afresh (CurrentTable == NULL) and read the
@@ -4813,7 +4818,8 @@ AcpiPlatformEntryPoint (
       if (!AppleN1TableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleMtpTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleG17GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
-          !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
+          !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleJ516cGpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size))
       {
         gBS->FreePool (CurrentTable);
         CurrentTable = NULL;
@@ -4850,6 +4856,14 @@ AcpiPlatformEntryPoint (
 
       if (EFI_ERROR (Status)) {
         return EFI_ABORTED;
+      }
+
+      //
+      // A board that carries its own FADT keeps it: the device-family loop
+      // below skips the family FADT when this is set.
+      //
+      if (Signature == EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE) {
+        BoardFadtInstalled = TRUE;
       }
 
       //
@@ -5018,6 +5032,15 @@ AcpiPlatformEntryPoint (
   }
 
   //
+  // Each storage file's RAW sections are numbered from 0. Without this reset
+  // the family loop starts at the SoC file's table count and never reads the
+  // family FADT.
+  //
+  Instance     = 0;
+  CurrentTable = NULL;
+  TableHandle  = 0;
+
+  //
   // Read tables from the storage file.
   //
   while (Status == EFI_SUCCESS) {
@@ -5031,6 +5054,23 @@ AcpiPlatformEntryPoint (
                       &FvStatus
                       );
     if (!EFI_ERROR (Status)) {
+      //
+      // A board FADT installed by the device-specific loop wins over the
+      // family FADT. Installing both would make AcpiTableDxe refuse the second
+      // with EFI_ACCESS_DENIED, and this loop would then return EFI_ABORTED
+      // before the storage table.
+      //
+      if (BoardFadtInstalled &&
+          (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+           EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE))
+      {
+        DEBUG ((DEBUG_INFO, "%a: board FADT installed; skipping the device-family FADT\n", __FUNCTION__));
+        gBS->FreePool (CurrentTable);
+        CurrentTable = NULL;
+        Instance++;
+        continue;
+      }
+
       //
       // Add the table
       //

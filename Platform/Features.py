@@ -336,7 +336,7 @@ DEVICES = {
         "platform": "MacBookPro16M3Max",
         "description": "MacBook Pro (16-inch, M3 Max, 16 CPU cores, Nov 2023)",
         "fd": "MACBOOKPRO16M3MAX_EFI.fd",
-        "on": (),
+        "on": ("storage", "wireless", "battery"),
     },
     "j514m": {
         "platform": "MacBookPro14M3Max14Core",

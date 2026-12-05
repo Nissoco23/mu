@@ -30,12 +30,18 @@
 //
 #define T6031_PMU_IRQ_UNKNOWN 0
 
+STATIC_ASSERT (
+  T6031_GICD_CARRIER_BASE == FixedPcdGet64 (PcdGicDistributorBase) &&
+  T6031_GICR_CARRIER_BASE == FixedPcdGet64 (PcdGicRedistributorsBase),
+  "T6031 MADT GIC carrier bases disagree with T6031FamilyPkg.dsc.inc PCDs"
+  );
+
 #define MADT_GICR_INIT()  {                                                    \
    EFI_ACPI_6_4_GICR,                        /* Type */                       \
    sizeof (EFI_ACPI_6_4_GICR_STRUCTURE),     /* Length */                     \
    EFI_ACPI_RESERVED_WORD,                   /* Reserved */                   \
-   FixedPcdGet32 (PcdGicRedistributorsBase), /* DiscoveryRangeBaseAddress */  \
-   0x20000 * FixedPcdGet32 (PcdCoreCount)    /* DiscoveryRangeLength */       \
+   T6031_GICR_CARRIER_BASE,                  /* DiscoveryRangeBaseAddress */  \
+   T6031_GICR_FRAME_SIZE * FixedPcdGet32 (PcdCoreCount) /* DiscoveryRangeLength */ \
 }
 
 #pragma pack (1)
@@ -77,17 +83,21 @@ MULTIPLE_APIC_DESCRIPTION_TABLE  Madt = {
     //     GicBase, GicVBase, GicHBase, GsivId, GicRBase, Efficiency, SpeOvflIrq)
     //
     // The bootstrap processor's GICC must come first (ACPI 6.3 5.2.12.14).
-    // UNVERIFIED which core that is on this family -- see T6031_BOOT_CPU_UID.
+    // Live J516c Aura boot reports "CPU init (MIDR: 0x611f0492 smp_id:0x4)" --
+    // cluster 1 P-core 0 (GET_MPIDR(0, 1, 1, 0), UID 4).
     //
     // The table is sized to the die. AcpiPlatformDxe removes entries for cores
     // the live ADT does not report before installing it, because leaving a
     // phantom core enabled makes Windows issue PSCI CPU_ON for it and answer
     // the failure with SYSTEM_RESET.
     //
+    EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // bootstrap CPU: cluster 1 P-core 0 (cpu4)
+        4, 4, GET_MPIDR(0, 1, 1, 0), EFI_ACPI_6_3_GIC_ENABLED,
+        T6031_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
+
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // cluster 0 E-core 0
         0, 0, GET_MPIDR(0, 0, 0, 0), EFI_ACPI_6_3_GIC_ENABLED,
         T6031_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
-
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // cluster 0 E-core 1
         1, 1, GET_MPIDR(0, 0, 0, 1), EFI_ACPI_6_3_GIC_ENABLED,
         T6031_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
@@ -97,9 +107,6 @@ MULTIPLE_APIC_DESCRIPTION_TABLE  Madt = {
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // cluster 0 E-core 3
         3, 3, GET_MPIDR(0, 0, 0, 3), EFI_ACPI_6_3_GIC_ENABLED,
         T6031_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 0, 0),
-    EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // cluster 1 P-core 0
-        4, 4, GET_MPIDR(0, 1, 1, 0), EFI_ACPI_6_3_GIC_ENABLED,
-        T6031_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
     EFI_ACPI_6_3_GICC_STRUCTURE_INIT( // cluster 1 P-core 1
         5, 5, GET_MPIDR(0, 1, 1, 1), EFI_ACPI_6_3_GIC_ENABLED,
         T6031_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
@@ -134,7 +141,7 @@ MULTIPLE_APIC_DESCRIPTION_TABLE  Madt = {
         15, 15, GET_MPIDR(0, 1, 2, 5), EFI_ACPI_6_3_GIC_ENABLED,
         T6031_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
   },
-  EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT (0, FixedPcdGet64 (PcdGicDistributorBase), 0, 3),
+  EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT (0, T6031_GICD_CARRIER_BASE, 0, 3),
   MADT_GICR_INIT ()
 };
 

@@ -49,6 +49,8 @@ typedef struct { UINT32 a; UINT16 b, c; UINT8 d[8]; } EFI_GUID;
 #define EFI_ERROR(s)               ((INTN)(s) < 0)
 #define EFI_SECTION_RAW            0x19
 #define SIGNATURE_32(a, b, c, d)   ((UINT32)(a) | ((UINT32)(b) << 8) | ((UINT32)(c) << 16) | ((UINT32)(d) << 24))
+#define EFI_ACPI_1_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE       SIGNATURE_32 ('F', 'A', 'C', 'P')
+#define EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE SIGNATURE_32 ('S', 'S', 'D', 'T')
 #define OFFSET_OF(t, m)            offsetof (t, m)
 #define CompareMem(a, b, n)        memcmp ((a), (b), (n))
 #define CopyMem(d, s, n)           memcpy ((d), (s), (n))
@@ -70,6 +72,7 @@ extern BOOLEAN  HostPcd_PcdAppleJ813DisplayDevice;
 extern BOOLEAN  HostPcd_PcdAppleJ813UnifiedDisplay;
 extern BOOLEAN  HostPcd_PcdAppleN1BusHandoff;
 extern BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool;
+extern BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay;
 #define FixedPcdGetBool(x)  (HostPcd_##x)
 #define STATIC_ASSERT(x, m) _Static_assert (x, m)
 
@@ -147,5 +150,6 @@ typedef struct {
 BOOLEAN AppleG17GpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
 BOOLEAN AppleJ813DisplayTableAdmitted (IN CONST EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
 BOOLEAN AppleJ813UnifiedDisplaySelected (VOID);
+BOOLEAN AppleJ516cGpuTableAdmitted (IN OUT EFI_ACPI_DESCRIPTION_HEADER *Table, IN UINTN Size);
 
 #endif

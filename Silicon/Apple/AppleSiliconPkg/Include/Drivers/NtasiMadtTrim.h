@@ -56,7 +56,7 @@ typedef int                 NTASI_MADT_BOOL;
 #define NTASI_MADT_LENGTH_OFFSET       4u  /* UINT32 Length in the description header */
 #define NTASI_MADT_TYPE_GICC        0x0Bu
 #define NTASI_MADT_TYPE_GICR        0x0Eu
-#define NTASI_MADT_GICC_MPIDR_OFFSET  64u  /* UINT64 MPIDR within a GICC */
+#define NTASI_MADT_GICC_MPIDR_OFFSET  68u  /* UINT64 MPIDR within a GICC (ACPI 6.x GICC; EDK2 EFI_ACPI_6_5_GIC_STRUCTURE.MPIDR) */
 #define NTASI_MADT_GICC_UID_OFFSET     8u  /* UINT32 AcpiProcessorUid */
 #define NTASI_MADT_GICR_RANGE_OFFSET  12u  /* UINT32 DiscoveryRangeLength */
 

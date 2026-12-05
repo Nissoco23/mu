@@ -29,6 +29,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -310,9 +311,56 @@ test_malformed_length_is_refused (void)
   CHECK (size == before, "size changed on a malformed table");
 }
 
+/*
+ * The MPIDR offset has to be the ACPI one, not one this file agrees with.
+ * ACPI 6.x GICC (MADT type 0x0B): Type, Length, Reserved[2], CPUInterfaceNumber,
+ * AcpiProcessorUid, Flags, ParkingProtocolVersion, PerformanceInterruptGsiv,
+ * ParkedAddress, PhysicalBaseAddress, GICV, GICH, VGICMaintenanceInterrupt,
+ * GICRBaseAddress, then MPIDR. Written out here, not taken from the header.
+ */
+#pragma pack (push, 1)
+typedef struct {
+  NTASI_MADT_U8     Type;
+  NTASI_MADT_U8     Length;
+  NTASI_MADT_U16    Reserved;
+  NTASI_MADT_U32    CpuInterfaceNumber;
+  NTASI_MADT_U32    AcpiProcessorUid;
+  NTASI_MADT_U32    Flags;
+  NTASI_MADT_U32    ParkingProtocolVersion;
+  NTASI_MADT_U32    PerformanceInterruptGsiv;
+  NTASI_MADT_U64    ParkedAddress;
+  NTASI_MADT_U64    PhysicalBaseAddress;
+  NTASI_MADT_U64    Gicv;
+  NTASI_MADT_U64    Gich;
+  NTASI_MADT_U32    VgicMaintenanceInterrupt;
+  NTASI_MADT_U64    GicrBaseAddress;
+  NTASI_MADT_U64    Mpidr;
+} ACPI_GICC_LAYOUT;
+#pragma pack (pop)
+
+static void
+test_gicc_mpidr_offset (void)
+{
+  ACPI_GICC_LAYOUT  Gicc;
+
+  CHECK (NTASI_MADT_GICC_MPIDR_OFFSET == offsetof (ACPI_GICC_LAYOUT, Mpidr),
+         "NTASI_MADT_GICC_MPIDR_OFFSET is %u, ACPI GICC MPIDR is at %u",
+         (unsigned)NTASI_MADT_GICC_MPIDR_OFFSET, (unsigned)offsetof (ACPI_GICC_LAYOUT, Mpidr));
+
+  memset (&Gicc, 0, sizeof (Gicc));
+  Gicc.Type            = NTASI_MADT_TYPE_GICC;
+  Gicc.Length          = 80;
+  Gicc.GicrBaseAddress = 0x0000000200000000ull;
+  Gicc.Mpidr           = 0x10100ull;
+  CHECK (NtasiMadtGiccMpidr ((const NTASI_MADT_U8 *)&Gicc) == 0x10100ull,
+         "MPIDR read as 0x%llx, want 0x10100",
+         (unsigned long long)NtasiMadtGiccMpidr ((const NTASI_MADT_U8 *)&Gicc));
+}
+
 int
 main (void)
 {
+  test_gicc_mpidr_offset ();
   test_identity_mapping ();
   test_sparse_bin ();
   test_full_bin_is_untouched ();

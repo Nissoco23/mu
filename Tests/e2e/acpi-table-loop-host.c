@@ -292,6 +292,7 @@ BOOLEAN  HostPcd_PcdAppleJ813UnifiedDisplay = TRUE;
 BOOLEAN  HostPcd_PcdAppleN1BusHandoff       = TRUE;
 /* Off unless pool=1: the images every acpi-table-loop.py case models. */
 BOOLEAN  HostPcd_PcdAppleJ813GpuLocalPool   = FALSE;
+BOOLEAN  HostPcd_PcdAppleJ516cUnifiedDisplay = FALSE;
 
 /* ---- storage file -------------------------------------------------------- */
 static EFI_GUID PcdDeviceAcpiTableStorageFile = { 0x7E374E25, 0x8E01, 0x4FEE, { 0x87, 0xF2, 0x39, 0x0C, 0x23, 0xC6, 0x06, 0xCD } };
@@ -567,8 +568,12 @@ RunDeviceTableLoop (EFI_ACPI_TABLE_PROTOCOL *AcpiTable, EFI_FIRMWARE_VOLUME2_PRO
   UINT32                  FvStatus;
   UINTN                   TableSize;
   UINTN                   Size;
+  UINT32                  Signature    = 0;
+  BOOLEAN                 BoardFadtInstalled = FALSE;
 
   (void)TableHandle;
+  (void)Signature;
+  (void)BoardFadtInstalled;
 #include "loop.inc"
   return Status;
 }

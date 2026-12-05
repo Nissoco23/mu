@@ -24,6 +24,24 @@ const struct ntasi_ans_hw ntasi_ans_hw_t8103 = {
     .secure_io_queue_registers = false,
 };
 
+/*
+ * M3-class ANS2 (T6030/T6031/T6032/T6034/T8122): single reg[3] linear-NVMMU
+ * layout with LINEAR_SQ_CTRL (+0x24908) and MAX_PEND_CMDS (+0x1210), but the
+ * legacy UNKNOWN_CTRL / PRP-null-check register (+0x24008) is absent and raises
+ * a fabric SError on read (verified live on J516c / T6031). Neither m1n1's
+ * nvme.c nor Linux's drivers/nvme/host/apple.c accesses +0x24008.
+ */
+const struct ntasi_ans_hw ntasi_ans_hw_t603x = {
+    .submission_mode = NTASI_ANS_SUBMISSION_LINEAR_NVMMU,
+    .max_queue_depth = 64,
+    .admin_queue_depth = 2,
+    .io_command_stride = NTASI_ANS_SQE_SIZE,
+    .linear_sq_ctrl_present = true,
+    .prp_null_check_ctrl_present = false,
+    .max_pend_cmds_ctrl_present = true,
+    .secure_io_queue_registers = false,
+};
+
 const struct ntasi_ans_hw ntasi_ans_hw_t604x = {
     .submission_mode = NTASI_ANS_SUBMISSION_LINEAR_NVMMU,
     .max_queue_depth = 64,
