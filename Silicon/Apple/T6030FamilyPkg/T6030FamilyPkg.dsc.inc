@@ -138,7 +138,7 @@
 
 [LibraryClasses.common]
   MemoryInitPeiLib|T6030FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.inf
-  MsPlatformDevicesLib  |T6030FamilyPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
+  MsPlatformDevicesLib  |AppleSiliconPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
 
 [Components.common]
 

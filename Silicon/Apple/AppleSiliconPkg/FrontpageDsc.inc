@@ -207,7 +207,7 @@
   # connect happens in that callback, using only the device paths returned by
   # GetPlatformConnectOnConInList().
   #
-  # That is fatal on this platform. T8142FamilyPkg's MsPlatformDevicesLib has
+  # That is fatal on this platform. AppleSiliconPkg's MsPlatformDevicesLib has
   #
   #     EFI_DEVICE_PATH_PROTOCOL *gPlatformConInDeviceList[] = {NULL};
   #

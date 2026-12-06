@@ -349,29 +349,54 @@ STATIC CHAR8 mProcessorPartNumberString[8];
 typedef struct {
   UINT32       ChipId;
   CONST CHAR8  *Name;
-} APPLE_CHIP_NAME_MAP;
+  UINT32       L1IKb;          // 0 = keep default static SMBIOS Type 7
+  UINT32       L1DKb;
+  UINT32       L2Kb;
+  UINT32       L3Kb;
+  UINT8        MemoryType;     // SMBIOS MemoryTypeLpddr4 / MemoryTypeLpddr5
+  UINT16       MemorySpeedMt;  // MT/s
+  CONST CHAR8  *MemoryLabel;   // "LPDDR4X", "LPDDR5", "LPDDR5X"
+  UINT16       DefaultBusBits; // 0 = leave unknown if ADT mcc absent
+} APPLE_SOC_SMBIOS_PROFILE;
 
 //
-// chip-id comes from the ADT /chosen node (same source m1n1 uses in
-// src/main.c). Fall back to PcdSmbiosCpuModel for unknown IDs.
+// Unified per-SoC SMBIOS profile table indexed by ADT /chosen chip-id.
+// Fall back to PcdSmbiosCpuModel / default static tables for unknown IDs.
 //
-STATIC CONST APPLE_CHIP_NAME_MAP mAppleChipNames[] = {
-  { 0x8103, "Apple M1"       },
-  { 0x6000, "Apple M1 Pro"   },
-  { 0x6001, "Apple M1 Max"   },
-  { 0x6002, "Apple M1 Ultra" },
-  { 0x8112, "Apple M2"       },
-  { 0x6020, "Apple M2 Pro"   },
-  { 0x6021, "Apple M2 Max"   },
-  { 0x6022, "Apple M2 Ultra" },
-  { 0x8122, "Apple M3"       },
-  { 0x6030, "Apple M3 Pro"   },
-  { 0x6031, "Apple M3 Max"   },
-  { 0x8132, "Apple M4"       },
-  { 0x6040, "Apple M4 Pro"   },
-  { 0x6041, "Apple M4 Max"   },
-  { 0x8142, "Apple M5"       },
+STATIC CONST APPLE_SOC_SMBIOS_PROFILE mAppleSocProfiles[] = {
+  { 0x8103, "Apple M1",       0,   0,        0,         0, MemoryTypeLpddr4, 4266, "LPDDR4X",   0 },
+  { 0x6000, "Apple M1 Pro",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6001, "Apple M1 Max",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6002, "Apple M1 Ultra", 0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x8112, "Apple M2",       0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6020, "Apple M2 Pro",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6021, "Apple M2 Max",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6022, "Apple M2 Ultra", 0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x8122, "Apple M3",       0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6030, "Apple M3 Pro",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6031, "Apple M3 Max", 192, 128, 16 * 1024, 48 * 1024, MemoryTypeLpddr5, 6400, "LPDDR5",  512 },
+  { 0x6034, "Apple M3 Max", 192, 128, 16 * 1024, 48 * 1024, MemoryTypeLpddr5, 6400, "LPDDR5",  384 },
+  { 0x8132, "Apple M4",     192, 128, 16 * 1024, 16 * 1024, MemoryTypeLpddr5, 7500, "LPDDR5X",   0 },
+  { 0x6040, "Apple M4 Pro", 192, 128, 16 * 1024, 16 * 1024, MemoryTypeLpddr5, 7500, "LPDDR5X",   0 },
+  { 0x6041, "Apple M4 Max", 192, 128, 16 * 1024, 16 * 1024, MemoryTypeLpddr5, 7500, "LPDDR5X",   0 },
+  { 0x8142, "Apple M5",     192, 128, 16 * 1024, 16 * 1024, MemoryTypeLpddr5, 9600, "LPDDR5X", 128 },
 };
+
+STATIC CONST APPLE_SOC_SMBIOS_PROFILE *
+FindAppleSocProfile (
+  IN UINT32  ChipId
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; Index < ARRAY_SIZE (mAppleSocProfiles); Index++) {
+    if (mAppleSocProfiles[Index].ChipId == ChipId) {
+      return &mAppleSocProfiles[Index];
+    }
+  }
+
+  return NULL;
+}
 
 /**
   Read the SoC chip identifier (e.g. 0x6020 for T6020/M2 Pro) from the
@@ -1003,14 +1028,12 @@ VOID ProcessorInfoUpdateSmbiosType4(IN UINTN MaxCpus)
   TotalCoreCount = ECoreCount + PCoreCount;
 
   //
-  // Resolve the marketing chip name from the ADT chip-id.
+  // Resolve the marketing chip name and cache geometry from the unified SoC profile table.
   //
   ChipId = GetAdtChipId();
-  for (Index = 0; Index < ARRAY_SIZE(mAppleChipNames); Index++) {
-    if (mAppleChipNames[Index].ChipId == ChipId) {
-      ChipName = mAppleChipNames[Index].Name;
-      break;
-    }
+  CONST APPLE_SOC_SMBIOS_PROFILE *SocProfile = FindAppleSocProfile(ChipId);
+  if (SocProfile != NULL) {
+    ChipName = SocProfile->Name;
   }
   if (ChipName == NULL) {
     ChipName = (CONST CHAR8 *)PcdGetPtr(PcdSmbiosCpuModel);
@@ -1079,23 +1102,11 @@ VOID ProcessorInfoUpdateSmbiosType4(IN UINTN MaxCpus)
     mProcessorInfoType4.ThreadEnabled     = (UINT16)TotalCoreCount;
   }
 
-  if (ChipId == 0x8142) {
-    // Apple M5 (T8142): 192K L1I + 128K L1D (Super cores), 16M L2, 16M L3/SLC.
-    SetCacheSize(&mCacheInfoType7_L1IC, 192);
-    SetCacheSize(&mCacheInfoType7_L1DC, 128);
-    SetCacheSize(&mCacheInfoType7_L2C, 16 * 1024);
-    SetCacheSize(&mCacheInfoType7_L3C, 16 * 1024);
-  } else if (ChipId == 0x8132 || ChipId == 0x6040 || ChipId == 0x6041) {
-    SetCacheSize(&mCacheInfoType7_L1IC, 192);
-    SetCacheSize(&mCacheInfoType7_L1DC, 128);
-    SetCacheSize(&mCacheInfoType7_L2C, 16 * 1024);
-    SetCacheSize(&mCacheInfoType7_L3C, 16 * 1024);
-  } else if (ChipId == 0x6031 || ChipId == 0x6034) {
-    // Apple M3 Max (T6031/T6034): 192K L1I + 128K L1D (Everest P-cores), 16M L2, 48M SLC.
-    SetCacheSize(&mCacheInfoType7_L1IC, 192);
-    SetCacheSize(&mCacheInfoType7_L1DC, 128);
-    SetCacheSize(&mCacheInfoType7_L2C, 16 * 1024);
-    SetCacheSize(&mCacheInfoType7_L3C, 48 * 1024);
+  if ((SocProfile != NULL) && (SocProfile->L1IKb != 0)) {
+    SetCacheSize(&mCacheInfoType7_L1IC, SocProfile->L1IKb);
+    SetCacheSize(&mCacheInfoType7_L1DC, SocProfile->L1DKb);
+    SetCacheSize(&mCacheInfoType7_L2C, SocProfile->L2Kb);
+    SetCacheSize(&mCacheInfoType7_L3C, SocProfile->L3Kb);
   }
 
   DEBUG((DEBUG_INFO,
@@ -1196,36 +1207,11 @@ VOID MemDevInfoUpdateSmbiosType17(VOID)
 
   TypeLabel = "LPDDR4X";
   ChipId    = GetAdtChipId();
-  switch (ChipId) {
-    case 0x6000:
-    case 0x6001:
-    case 0x6002:
-    case 0x8112:
-    case 0x6020:
-    case 0x6021:
-    case 0x6022:
-    case 0x8122:
-    case 0x6030:
-    case 0x6031:
-      mMemDevInfoType17.MemoryType = MemoryTypeLpddr5;
-      mMemDevInfoType17.Speed      = 6400;
-      TypeLabel                    = "LPDDR5";
-      break;
-    case 0x8132:
-    case 0x6040:
-    case 0x6041:
-      mMemDevInfoType17.MemoryType = MemoryTypeLpddr5;
-      mMemDevInfoType17.Speed      = 7500;
-      TypeLabel                    = "LPDDR5X";
-      break;
-    case 0x8142:
-      // Apple M5 (T8142): 128-bit LPDDR5X-9600 (153.6 GB/s unified memory).
-      mMemDevInfoType17.MemoryType = MemoryTypeLpddr5;
-      mMemDevInfoType17.Speed      = 9600;
-      TypeLabel                    = "LPDDR5X";
-      break;
-    default:
-      break;
+  CONST APPLE_SOC_SMBIOS_PROFILE *SocProfile = FindAppleSocProfile(ChipId);
+  if (SocProfile != NULL) {
+    mMemDevInfoType17.MemoryType = SocProfile->MemoryType;
+    mMemDevInfoType17.Speed      = SocProfile->MemorySpeedMt;
+    TypeLabel                    = SocProfile->MemoryLabel;
   }
 
   // Lift live DRAM type and vendor from ADT /chosen when populated by iBoot.
@@ -1255,14 +1241,9 @@ VOID MemDevInfoUpdateSmbiosType17(VOID)
       mMemDevInfoType17.TotalWidth = BusWidth;
     }
   }
-  if ((mMemDevInfoType17.DataWidth == 0xFFFF) && (ChipId == 0x8142)) {
-    // T8142 MCC has 8x16-bit LPDDR5X channels = 128-bit bus.
-    mMemDevInfoType17.DataWidth  = 128;
-    mMemDevInfoType17.TotalWidth = 128;
-  } else if ((mMemDevInfoType17.DataWidth == 0xFFFF) && (ChipId == 0x6031)) {
-    // T6031 (M3 Max) MCC has 8 AMCCs x 4 DCS x 16-bit LPDDR5 = 512-bit bus.
-    mMemDevInfoType17.DataWidth  = 512;
-    mMemDevInfoType17.TotalWidth = 512;
+  if ((mMemDevInfoType17.DataWidth == 0xFFFF) && (SocProfile != NULL) && (SocProfile->DefaultBusBits != 0)) {
+    mMemDevInfoType17.DataWidth  = SocProfile->DefaultBusBits;
+    mMemDevInfoType17.TotalWidth = SocProfile->DefaultBusBits;
   }
 
   mMemDevInfoType17.ConfiguredMemoryClockSpeed = mMemDevInfoType17.Speed;

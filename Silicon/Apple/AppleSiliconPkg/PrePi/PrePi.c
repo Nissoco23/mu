@@ -261,7 +261,7 @@ UINT32 InitializeUART(VOID)
 #elif SILICON_PLATFORM == 8152
     DEBUG((EFI_D_INFO | EFI_D_LOAD, "J873 firmware build marker: J873-MU-005\n"));
 #else
-    DEBUG((EFI_D_INFO | EFI_D_LOAD, "J704 firmware build marker: J704-FW-15\n"));
+    DEBUG((EFI_D_INFO | EFI_D_LOAD, "Aurora Mu UEFI (unified-windows)\n"));
 #endif
     DEBUG((EFI_D_INFO | EFI_D_LOAD, "FD Base Address - 0x%llx\n", PcdGet64(PcdFdBaseAddress)));
     DEBUG((EFI_D_INFO | EFI_D_LOAD, "FV Base Address - 0x%llx\n", PcdGet64(PcdFvBaseAddress)));
