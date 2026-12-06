@@ -13,6 +13,7 @@
   VERSION_STRING                 = 1.0
 
 [Sources]
+  ANE.asl
   DBG2.aslc
   DSDT.asl
   FADT.aslc
