@@ -53,8 +53,7 @@
 #include "AuraG17GpuDevice.h"
 #include "AuraJ813DisplayDevice.h"
 #include "AuraJ516cGpuDevice.h"
-#include "AuraJ813UsbDevices.h"
-#include "AuraJ516cUsbDevices.h"
+#include "AuraUsbAcpiPublisher.h"
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 #define APPLE_ANS_ACPI_OEM_TABLE_ID  "APPLEANS"
@@ -3978,20 +3977,22 @@ Exit:
 }
 
 /**
-  Locate the first instance of a protocol.  If the protocol requested is an
-  FV protocol, then it will return the first FV that contains the device-specific ACPI table
-  storage file.
+  Locate the first Firmware Volume instance that contains the given ACPI table
+  storage file GUID.
 
-  @param  Instance      Return pointer to the first instance of the protocol
+  @param  TableStorageFileGuid  GUID of the FFS file holding ACPI tables
+  @param  Instance              Return pointer to the matching FV protocol
 
-  @return EFI_SUCCESS           The function completed successfully.
-  @return EFI_NOT_FOUND         The protocol could not be located.
-  @return EFI_OUT_OF_RESOURCES  There are not enough resources to find the protocol.
+  @return EFI_SUCCESS           The matching FV instance was located.
+  @return EFI_NOT_FOUND         No FV contained the requested storage file.
+  @return EFI_OUT_OF_RESOURCES  Not enough resources to enumerate FVs.
 
 **/
+STATIC
 EFI_STATUS
-LocateFvInstanceWithDeviceTables (
-  OUT EFI_FIRMWARE_VOLUME2_PROTOCOL  **DeviceInstance
+LocateFvInstanceWithTables (
+  IN  CONST EFI_GUID                 *TableStorageFileGuid,
+  OUT EFI_FIRMWARE_VOLUME2_PROTOCOL  **Instance
   )
 {
   EFI_STATUS                     Status;
@@ -4006,9 +4007,6 @@ LocateFvInstanceWithDeviceTables (
 
   FvStatus = 0;
 
-  //
-  // Locate protocol.
-  //
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
                   &gEfiFirmwareVolume2ProtocolGuid,
@@ -4017,21 +4015,10 @@ LocateFvInstanceWithDeviceTables (
                   &HandleBuffer
                   );
   if (EFI_ERROR (Status)) {
-    //
-    // Defined errors at this time are not found and out of resources.
-    //
     return Status;
   }
 
-  //
-  // Looking for FV with device-specific ACPI table storage file
-  //
-
   for (Index = 0; Index < NumberOfHandles; Index++) {
-    //
-    // Get the protocol on this handle
-    // This should not fail because of LocateHandleBuffer
-    //
     Status = gBS->HandleProtocol (
                     HandleBuffer[Index],
                     &gEfiFirmwareVolume2ProtocolGuid,
@@ -4039,330 +4026,21 @@ LocateFvInstanceWithDeviceTables (
                     );
     ASSERT_EFI_ERROR (Status);
 
-    //
-    // See if it has the ACPI storage file
-    //
     Status = FvInstance->ReadFile (
                            FvInstance,
-                           (EFI_GUID *)PcdGetPtr (PcdDeviceAcpiTableStorageFile),
+                           TableStorageFileGuid,
                            NULL,
                            &Size,
                            &FileType,
                            &Attributes,
                            &FvStatus
                            );
-
-    //
-    // If we found it, then we are done
-    //
     if (Status == EFI_SUCCESS) {
-      *DeviceInstance = FvInstance;
+      *Instance = FvInstance;
       break;
     }
   }
 
-  //
-  // Our exit status is determined by the success of the previous operations
-  // If the protocol was found, Instance already points to it.
-  //
-
-  //
-  // Free any allocated buffers
-  //
-  gBS->FreePool (HandleBuffer);
-
-  return Status;
-}
-
-
-/**
-  Locate the first instance of a protocol.  If the protocol requested is an
-  FV protocol, then it will return the first FV that contains the device family-specific ACPI table
-  storage file.
-
-  @param  Instance      Return pointer to the first instance of the protocol
-
-  @return EFI_SUCCESS           The function completed successfully.
-  @return EFI_NOT_FOUND         The protocol could not be located.
-  @return EFI_OUT_OF_RESOURCES  There are not enough resources to find the protocol.
-
-**/
-EFI_STATUS
-LocateFvInstanceWithDeviceFamilyTables (
-  OUT EFI_FIRMWARE_VOLUME2_PROTOCOL  **DeviceInstance
-  )
-{
-  EFI_STATUS                     Status;
-  EFI_HANDLE                     *HandleBuffer;
-  UINTN                          NumberOfHandles;
-  EFI_FV_FILETYPE                FileType;
-  UINT32                         FvStatus;
-  EFI_FV_FILE_ATTRIBUTES         Attributes;
-  UINTN                          Size;
-  UINTN                          Index;
-  EFI_FIRMWARE_VOLUME2_PROTOCOL  *FvInstance;
-
-  FvStatus = 0;
-
-  //
-  // Locate protocol.
-  //
-  Status = gBS->LocateHandleBuffer (
-                  ByProtocol,
-                  &gEfiFirmwareVolume2ProtocolGuid,
-                  NULL,
-                  &NumberOfHandles,
-                  &HandleBuffer
-                  );
-  if (EFI_ERROR (Status)) {
-    //
-    // Defined errors at this time are not found and out of resources.
-    //
-    return Status;
-  }
-
-  //
-  // Looking for FV with device-specific ACPI table storage file
-  //
-
-  for (Index = 0; Index < NumberOfHandles; Index++) {
-    //
-    // Get the protocol on this handle
-    // This should not fail because of LocateHandleBuffer
-    //
-    Status = gBS->HandleProtocol (
-                    HandleBuffer[Index],
-                    &gEfiFirmwareVolume2ProtocolGuid,
-                    (VOID **)&FvInstance
-                    );
-    ASSERT_EFI_ERROR (Status);
-
-    //
-    // See if it has the ACPI storage file
-    //
-    Status = FvInstance->ReadFile (
-                           FvInstance,
-                           (EFI_GUID *)PcdGetPtr (PcdDeviceFamilyAcpiTableStorageFile),
-                           NULL,
-                           &Size,
-                           &FileType,
-                           &Attributes,
-                           &FvStatus
-                           );
-
-    //
-    // If we found it, then we are done
-    //
-    if (Status == EFI_SUCCESS) {
-      *DeviceInstance = FvInstance;
-      break;
-    }
-  }
-
-  //
-  // Our exit status is determined by the success of the previous operations
-  // If the protocol was found, Instance already points to it.
-  //
-
-  //
-  // Free any allocated buffers
-  //
-  gBS->FreePool (HandleBuffer);
-
-  return Status;
-}
-
-
-
-/**
-  Locate the first instance of a protocol.  If the protocol requested is an
-  FV protocol, then it will return the first FV that contains the SoC-specific ACPI table
-  storage file.
-
-  @param  Instance      Return pointer to the first instance of the protocol
-
-  @return EFI_SUCCESS           The function completed successfully.
-  @return EFI_NOT_FOUND         The protocol could not be located.
-  @return EFI_OUT_OF_RESOURCES  There are not enough resources to find the protocol.
-
-**/
-EFI_STATUS
-LocateFvInstanceWithSocTables (
-  OUT EFI_FIRMWARE_VOLUME2_PROTOCOL  **SocInstance
-  )
-{
-  EFI_STATUS                     Status;
-  EFI_HANDLE                     *HandleBuffer;
-  UINTN                          NumberOfHandles;
-  EFI_FV_FILETYPE                FileType;
-  UINT32                         FvStatus;
-  EFI_FV_FILE_ATTRIBUTES         Attributes;
-  UINTN                          Size;
-  UINTN                          Index;
-  EFI_FIRMWARE_VOLUME2_PROTOCOL  *FvInstance;
-
-  FvStatus = 0;
-
-  //
-  // Locate protocol.
-  //
-  Status = gBS->LocateHandleBuffer (
-                  ByProtocol,
-                  &gEfiFirmwareVolume2ProtocolGuid,
-                  NULL,
-                  &NumberOfHandles,
-                  &HandleBuffer
-                  );
-  if (EFI_ERROR (Status)) {
-    //
-    // Defined errors at this time are not found and out of resources.
-    //
-    return Status;
-  }
-
-  //
-  // Looking for FV with device-specific ACPI table storage file
-  //
-
-  for (Index = 0; Index < NumberOfHandles; Index++) {
-    //
-    // Get the protocol on this handle
-    // This should not fail because of LocateHandleBuffer
-    //
-    Status = gBS->HandleProtocol (
-                    HandleBuffer[Index],
-                    &gEfiFirmwareVolume2ProtocolGuid,
-                    (VOID **)&FvInstance
-                    );
-    ASSERT_EFI_ERROR (Status);
-
-    //
-    // See if it has the ACPI storage file
-    //
-    Status = FvInstance->ReadFile (
-                           FvInstance,
-                           (EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile),
-                           NULL,
-                           &Size,
-                           &FileType,
-                           &Attributes,
-                           &FvStatus
-                           );
-
-    //
-    // If we found it, then we are done
-    //
-    if (Status == EFI_SUCCESS) {
-      *SocInstance = FvInstance;
-      break;
-    }
-  }
-
-  //
-  // Our exit status is determined by the success of the previous operations
-  // If the protocol was found, Instance already points to it.
-  //
-
-  //
-  // Free any allocated buffers
-  //
-  gBS->FreePool (HandleBuffer);
-
-  return Status;
-}
-
-/**
-  Locate the first instance of a protocol.  If the protocol requested is an
-  FV protocol, then it will return the first FV that contains the SoC-specific ACPI table
-  storage file.
-
-  @param  Instance      Return pointer to the first instance of the protocol
-
-  @return EFI_SUCCESS           The function completed successfully.
-  @return EFI_NOT_FOUND         The protocol could not be located.
-  @return EFI_OUT_OF_RESOURCES  There are not enough resources to find the protocol.
-
-**/
-EFI_STATUS
-LocateFvInstanceWithGenericTables (
-  OUT EFI_FIRMWARE_VOLUME2_PROTOCOL  **GenericInstance
-  )
-{
-  EFI_STATUS                     Status;
-  EFI_HANDLE                     *HandleBuffer;
-  UINTN                          NumberOfHandles;
-  EFI_FV_FILETYPE                FileType;
-  UINT32                         FvStatus;
-  EFI_FV_FILE_ATTRIBUTES         Attributes;
-  UINTN                          Size;
-  UINTN                          Index;
-  EFI_FIRMWARE_VOLUME2_PROTOCOL  *FvInstance;
-
-  FvStatus = 0;
-
-  //
-  // Locate protocol.
-  //
-  Status = gBS->LocateHandleBuffer (
-                  ByProtocol,
-                  &gEfiFirmwareVolume2ProtocolGuid,
-                  NULL,
-                  &NumberOfHandles,
-                  &HandleBuffer
-                  );
-  if (EFI_ERROR (Status)) {
-    //
-    // Defined errors at this time are not found and out of resources.
-    //
-    return Status;
-  }
-
-  //
-  // Looking for FV with device-specific ACPI table storage file
-  //
-
-  for (Index = 0; Index < NumberOfHandles; Index++) {
-    //
-    // Get the protocol on this handle
-    // This should not fail because of LocateHandleBuffer
-    //
-    Status = gBS->HandleProtocol (
-                    HandleBuffer[Index],
-                    &gEfiFirmwareVolume2ProtocolGuid,
-                    (VOID **)&FvInstance
-                    );
-    ASSERT_EFI_ERROR (Status);
-
-    //
-    // See if it has the ACPI storage file
-    //
-    Status = FvInstance->ReadFile (
-                           FvInstance,
-                           (EFI_GUID *)PcdGetPtr (PcdGenericAcpiTableStorageFile),
-                           NULL,
-                           &Size,
-                           &FileType,
-                           &Attributes,
-                           &FvStatus
-                           );
-
-    //
-    // If we found it, then we are done
-    //
-    if (Status == EFI_SUCCESS) {
-      *GenericInstance = FvInstance;
-      break;
-    }
-  }
-
-  //
-  // Our exit status is determined by the success of the previous operations
-  // If the protocol was found, Instance already points to it.
-  //
-
-  //
-  // Free any allocated buffers
-  //
   gBS->FreePool (HandleBuffer);
 
   return Status;
@@ -4810,7 +4488,7 @@ AcpiPlatformEntryPoint (
   // Locate the firmware volume protocol
   //
   DEBUG((DEBUG_ERROR, "%a: Locating device specific ACPI tables\n", __FUNCTION__));
-  Status = LocateFvInstanceWithDeviceTables (&FwVol);
+  Status = LocateFvInstanceWithTables ((EFI_GUID *)PcdGetPtr (PcdDeviceAcpiTableStorageFile), &FwVol);
   if (EFI_ERROR (Status)) {
     DEBUG((DEBUG_ERROR, "%a: Failed to locate device specific tables, status %r (error code %llx)\n", __FUNCTION__, Status, Status));
     ASSERT(FALSE);
@@ -4916,7 +4594,7 @@ AcpiPlatformEntryPoint (
   // Locate the firmware volume protocol
   //
   DEBUG((DEBUG_ERROR, "%a: Locating SoC specific ACPI tables\n", __FUNCTION__));
-  Status = LocateFvInstanceWithSocTables (&FwVol2);
+  Status = LocateFvInstanceWithTables ((EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile), &FwVol2);
   if (EFI_ERROR (Status)) {
     DEBUG((DEBUG_ERROR, "%a: Failed to locate SoC specific tables, status %r (error code %llx)\n", __FUNCTION__, Status, Status));
     ASSERT(FALSE);
@@ -4994,7 +4672,7 @@ AcpiPlatformEntryPoint (
   // Locate the firmware volume protocol
   //
   DEBUG((DEBUG_ERROR, "%a: Locating generic ACPI tables\n", __FUNCTION__));
-  Status = LocateFvInstanceWithGenericTables (&FwVol2);
+  Status = LocateFvInstanceWithTables ((EFI_GUID *)PcdGetPtr (PcdGenericAcpiTableStorageFile), &FwVol2);
   if (EFI_ERROR (Status)) {
     DEBUG((DEBUG_ERROR, "%a: Failed to locate generic tables, status %r (error code %llx)\n", __FUNCTION__, Status, Status));
     ASSERT(FALSE);
@@ -5059,7 +4737,7 @@ AcpiPlatformEntryPoint (
   // Locate the firmware volume protocol
   //
   DEBUG((DEBUG_ERROR, "%a: Locating device family ACPI tables\n", __FUNCTION__));
-  Status = LocateFvInstanceWithDeviceFamilyTables (&FwVol2);
+  Status = LocateFvInstanceWithTables ((EFI_GUID *)PcdGetPtr (PcdDeviceFamilyAcpiTableStorageFile), &FwVol2);
   if (EFI_ERROR (Status)) {
     DEBUG((DEBUG_ERROR, "%a: Failed to locate device family tables, status %r (error code %llx)\n", __FUNCTION__, Status, Status));
     ASSERT(FALSE);
@@ -5255,18 +4933,11 @@ AcpiPlatformEntryPoint (
     DEBUG ((DEBUG_ERROR, "AppleBattery ACPI: SSDT installation failed: %r\n", Status));
   }
 
-  // Publish J813 USB-C (TYPC / AURA8158) and USB4 (USB4 / AURA8159) devices
-  // with live ADT tunables when guest USB-C ports are active. Non-fatal.
-  Status = AuraInstallJ813UsbTables (AcpiTable);
+  // Publish board-configured USB-C (TYPC) and USB4 devices with live ADT
+  // tunables when guest USB-C ports are active. Non-fatal.
+  Status = AuraInstallUsbTables (AcpiTable);
   if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI: SSDT installation failed: %r\n", Status));
-  }
-
-  // Publish J516c USB-C (TYPC / AURA6038) and USB4 (USB4 / AURA6039) devices
-  // with live ADT tunables when guest USB-C ports are active. Non-fatal.
-  Status = AuraInstallJ516cUsbTables (AcpiTable);
-  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
-    DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI (J516c): SSDT installation failed: %r\n", Status));
   }
 
   //
