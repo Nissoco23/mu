@@ -37,6 +37,8 @@
   AuraJ813UnifiedDisplay.h
   AuraJ813UsbDevices.c
   AuraJ813UsbDevices.h
+  AuraJ516cUsbDevices.c
+  AuraJ516cUsbDevices.h
 
 [Packages]
   MdePkg/MdePkg.dec
