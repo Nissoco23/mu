@@ -1090,6 +1090,12 @@ VOID ProcessorInfoUpdateSmbiosType4(IN UINTN MaxCpus)
     SetCacheSize(&mCacheInfoType7_L1DC, 128);
     SetCacheSize(&mCacheInfoType7_L2C, 16 * 1024);
     SetCacheSize(&mCacheInfoType7_L3C, 16 * 1024);
+  } else if (ChipId == 0x6031 || ChipId == 0x6034) {
+    // Apple M3 Max (T6031/T6034): 192K L1I + 128K L1D (Everest P-cores), 16M L2, 48M SLC.
+    SetCacheSize(&mCacheInfoType7_L1IC, 192);
+    SetCacheSize(&mCacheInfoType7_L1DC, 128);
+    SetCacheSize(&mCacheInfoType7_L2C, 16 * 1024);
+    SetCacheSize(&mCacheInfoType7_L3C, 48 * 1024);
   }
 
   DEBUG((DEBUG_INFO,
@@ -1253,6 +1259,10 @@ VOID MemDevInfoUpdateSmbiosType17(VOID)
     // T8142 MCC has 8x16-bit LPDDR5X channels = 128-bit bus.
     mMemDevInfoType17.DataWidth  = 128;
     mMemDevInfoType17.TotalWidth = 128;
+  } else if ((mMemDevInfoType17.DataWidth == 0xFFFF) && (ChipId == 0x6031)) {
+    // T6031 (M3 Max) MCC has 8 AMCCs x 4 DCS x 16-bit LPDDR5 = 512-bit bus.
+    mMemDevInfoType17.DataWidth  = 512;
+    mMemDevInfoType17.TotalWidth = 512;
   }
 
   mMemDevInfoType17.ConfiguredMemoryClockSpeed = mMemDevInfoType17.Speed;

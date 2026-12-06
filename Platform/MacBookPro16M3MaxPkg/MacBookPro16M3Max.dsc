@@ -160,9 +160,10 @@
   # element boots \EFI\Microsoft\Boot\bootmgfw.efi exclusively and skips every
   # filesystem that lacks it. Set FALSE to restore stock selection.
   gAppleSiliconPkgTokenSpaceGuid.PcdForceWindowsBootManager|TRUE
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Pro (16-inch, M3 Max, 16 CPU cores, Nov 2023)"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"J516c"
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Pro (16-inch, M3 Max, 16 CPU cores, Nov 2023) (J516c)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Pro (16-inch, Nov 2023)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac15,9"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Pro (Mac15,9)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosLiftAdtIdentity|TRUE
   #
   # Finish exactly the deferred USB3 PIPE selected by the sealed build:
   # 0x2 = left boot-volume port for phase-1 no-XHC2 isolation;

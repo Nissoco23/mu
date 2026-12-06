@@ -55,6 +55,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10220004000
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T6031"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M3 Max"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosECoreMaxFreqMhz|2568
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosPCoreMaxFreqMhz|4056
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosBootFreqMhz|3516
 
   #
   # UART0, from the device tree's serial0 alias. Note this moves between
