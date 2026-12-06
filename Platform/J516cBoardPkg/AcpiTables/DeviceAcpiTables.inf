@@ -17,6 +17,7 @@
   DSDT.asl
   FADT.aslc
   GPUF.asl
+  ISP.asl
   KBL.asl
   MCFG.aslc
   MTP.asl
