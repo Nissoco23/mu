@@ -26,6 +26,15 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J516c", 0x6031)
     Scope (\_SB)
     {
         //
+        // AcpiPlatformDxe sets AUSD for Aura's explicit no-USB policy, and sets
+        // X0EN/X1EN/X2EN from live guest ADT presence (proxy port stays hidden).
+        //
+        Name (AUSD, Zero)
+        Name (X0EN, Zero)
+        Name (X1EN, Zero)
+        Name (X2EN, Zero)
+
+        //
         // PCI0 -- /arm-io/apcie0 (T6031 PCIe root complex).
         //   ADT reg[0]: ECAM 0x580000000 (size 0x10000000)
         //   ADT ranges:
@@ -107,7 +116,15 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J516c", 0x6031)
 
             Method (_STA)
             {
-                Return (0x0)
+                If (AUSD)
+                {
+                    Return (Zero)
+                }
+                If (LNot (X0EN))
+                {
+                    Return (Zero)
+                }
+                Return (0x0F)
             }
         }
 
@@ -115,8 +132,8 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J516c", 0x6031)
         // XHC1 -- /arm-io/usb-drd1 (Type-C port 2, left-front).
         //   ADT reg[0] = 0xB02280000, size = 0x11800
         //   ADT interrupts[0] = 1390 -> published GSIV 995 via CSRT ALI2 & Aura
-        // Kept disabled (_STA = 0) until proxy-cable port arbitration ensures
-        // Windows cannot claim the host debug port.
+        // Enabled by AcpiPlatformDxe only when usb-drd1 survives in the guest
+        // ADT (i.e. when Aura's debug proxy is not using ATC1).
         //
         Device (XHC1)
         {
@@ -151,7 +168,15 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J516c", 0x6031)
 
             Method (_STA)
             {
-                Return (0x0)
+                If (AUSD)
+                {
+                    Return (Zero)
+                }
+                If (LNot (X1EN))
+                {
+                    Return (Zero)
+                }
+                Return (0x0F)
             }
         }
 
@@ -159,7 +184,8 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J516c", 0x6031)
         // XHC2 -- /arm-io/usb-drd2 (Type-C port 3, right side).
         //   ADT reg[0] = 0xF02280000, size = 0x11800
         //   ADT interrupts[0] = 1418 -> published GSIV 994 via CSRT ALI2 & Aura
-        // Kept disabled (_STA = 0) for the same proxy-port safety reason.
+        // Enabled by AcpiPlatformDxe only when usb-drd2 survives in the guest
+        // ADT (i.e. when Aura's debug proxy is not using ATC2).
         //
         Device (XHC2)
         {
@@ -194,7 +220,15 @@ DefinitionBlock ("DSDT.aml", "DSDT", 0x02, "Apple", "J516c", 0x6031)
 
             Method (_STA)
             {
-                Return (0x0)
+                If (AUSD)
+                {
+                    Return (Zero)
+                }
+                If (LNot (X2EN))
+                {
+                    Return (Zero)
+                }
+                Return (0x0F)
             }
         }
 

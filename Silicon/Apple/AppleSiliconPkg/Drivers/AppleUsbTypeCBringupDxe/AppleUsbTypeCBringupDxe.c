@@ -413,6 +413,17 @@ STATIC BOOLEAN AtcPhyNodeIsT8142(IN dt_node_t *PhyNode) {
   return (Compat != NULL) && (CompatLen >= 13) && (AsciiStrCmp(Compat, "atc-phy,t8142") == 0);
 }
 
+STATIC BOOLEAN AtcPhyNodeIsT8122(IN dt_node_t *PhyNode) {
+  CHAR8  *Compat;
+  size_t CompatLen = 0;
+
+  if (PhyNode == NULL) {
+    return FALSE;
+  }
+  Compat = dt_node_prop(PhyNode, "compatible", &CompatLen);
+  return (Compat != NULL) && (CompatLen >= 13) && (AsciiStrCmp(Compat, "atc-phy,t8122") == 0);
+}
+
 STATIC VOID Dwc3ApplyCompactTunable(IN dt_node_t *Node, IN CONST CHAR8 *PropName,
                                     IN UINTN Base, IN UINT32 Span) {
   CONST UINT8 *Raw;
@@ -446,7 +457,8 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
                                              OUT UINTN *PipeHandlerOut,
                                              OUT UINTN *Usb2PhyOut,
                                              OUT UINTN *Usb2EvtOut,
-                                             OUT BOOLEAN *IsT8142Out) {
+                                             OUT BOOLEAN *IsT8142Out,
+                                             OUT BOOLEAN *IsT8122Out) {
   CHAR8      NodeName[31];
   dt_node_t  *DrdNode;
   dt_node_t  *PhyNode;
@@ -457,6 +469,7 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
   UINT32     MuxCtrl;
   UINT32     ExpectedDummy;
   BOOLEAN    IsT8142;
+  BOOLEAN    IsT8122;
   EFI_STATUS Status;
 
   Status = UsbDartVerifyControllerBypass(PortIndex);
@@ -483,7 +496,8 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
   }
 
   IsT8142 = AtcPhyNodeIsT8142(PhyNode);
-  if (IsT8142) {
+  IsT8122 = AtcPhyNodeIsT8122(PhyNode);
+  if (IsT8142 || IsT8122) {
     dt_node_reg(PhyNode, ATCPHY_ATC_REG_USB2_EVT, &Usb2EvtBase, NULL);
   }
 
@@ -511,6 +525,9 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
               ~(UINT32)ATCPHY_PIPEHANDLER_NONSELECTED_BOOT_HOLD);
     MmioOr32((UINTN)PipeHandlerBase + ATCPHY_PIPEHANDLER_NONSELECTED_OVERRIDE,
              ATCPHY_PIPEHANDLER_DUMMY_PHY_EN);
+  } else if (IsT8122) {
+    MmioOr32((UINTN)PipeHandlerBase + ATCPHY_PIPEHANDLER_NONSELECTED_OVERRIDE,
+             ATCPHY_PIPEHANDLER_DUMMY_PHY_EN);
   }
 
   // Asahi atcphy_dwc3_reset_deassert(): unclamp first, then release reset.
@@ -534,8 +551,10 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
   *Usb2PhyOut     = (UINTN)Usb2PhyBase;
   *Usb2EvtOut     = (UINTN)Usb2EvtBase;
   *IsT8142Out     = IsT8142;
+  *IsT8122Out     = IsT8122;
   DEBUG((DEBUG_INFO, "AtcPhyReleaseDwc3AfterDart: port %d DARTs complete; DWC3 "
-                     "released for core init (AON_GEN=0x%x, T8142=%d)\n", PortIndex, Aon, IsT8142));
+                     "released for core init (AON_GEN=0x%x, T8142=%d, T8122=%d)\n",
+                     PortIndex, Aon, IsT8142, IsT8122));
   return EFI_SUCCESS;
 }
 
@@ -549,7 +568,7 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
 STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
                                                     IN UINTN Usb2Phy,
                                                     IN UINTN Usb2Evt,
-                                                    IN BOOLEAN IsT8142) {
+                                                    IN BOOLEAN UseUsb2Evt) {
   UINT32 Ctl;
 
   MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG, ATCPHY_USB2PHY_SIG_VBUS);
@@ -560,7 +579,7 @@ STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
   MicroSecondDelay(10);
   MmioAnd32(Usb2Phy + ATCPHY_USB2PHY_CTL, ~(UINT32)ATCPHY_USB2PHY_CTL_PORT_RESET);
   MicroSecondDelay(10);
-  if (IsT8142 && (Usb2Evt != 0)) {
+  if (UseUsb2Evt && (Usb2Evt != 0)) {
     MmioOr32(Usb2Evt + ATCPHY_EVT_USB2_CTL,
              ATCPHY_EVT_USB2_CTL_EVT_EN | ATCPHY_EVT_USB2_CTL_LOAD);
     MicroSecondDelay(10);
@@ -570,7 +589,7 @@ STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
   MmioAnd32(Usb2Phy + ATCPHY_USB2PHY_MISCTUNE,
             ~(UINT32)(ATCPHY_USB2PHY_MISCTUNE_APB_GATE_OFF |
                       ATCPHY_USB2PHY_MISCTUNE_REF_GATE_OFF));
-  if (IsT8142) {
+  if (UseUsb2Evt) {
     MicroSecondDelay(5000);
   }
   MmioWrite32(Usb2Phy + ATCPHY_USB2PHY_USBCTL, ATCPHY_USB2PHY_USBCTL_RUN);
@@ -1339,6 +1358,7 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   UINTN Usb2Phy;
   UINTN Usb2Evt = 0;
   BOOLEAN IsT8142 = FALSE;
+  BOOLEAN IsT8122 = FALSE;
   //
   // PHY reset/clock is brought up by iBoot, no need to do it here.
   //
@@ -1351,14 +1371,14 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   // instances before this helper releases it.  Release happens immediately
   // before generic DWC3 core init and is reasserted if that init fails.
   //
-  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &Usb2Evt, &IsT8142);
+  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &Usb2Evt, &IsT8142, &IsT8122);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "reset/DART handoff failed: %r\n", PortIndex, Status));
     return Status;
   }
 
-  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, Usb2Evt, IsT8142);
+  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, Usb2Evt, (IsT8142 || IsT8122));
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "USB2 PHY power-on failed: %r\n", PortIndex, Status));
@@ -1383,7 +1403,7 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   // Asahi's Apple glue selects HOST only after core init/soft reset.
   Dwc3SetMode(Dwc3Controller, DWC3_GCTL_PRTCAP_HOST);
 
-  if (IsT8142) {
+  if (IsT8142 || IsT8122) {
     CHAR8      DrdName[31];
     dt_node_t  *DrdNode;
     UINT64     DrdCfgBase = 0;
@@ -1402,11 +1422,16 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
         Dwc3ApplyCompactTunable(DrdNode, "tunable_DRD_USB31_CFG_HOST", (UINTN)DrdCfgBase, 0x4000);
       }
     }
-    // T8142 dis_u3_susphy_quirk (Linux dwc3-apple.c): keep USB3 SUSPHY clear so
-    // SuperSpeed links never hang resuming from U3; USB2 SUSPHY stays enabled.
-    MmioAnd32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], ~(UINT32)DWC3_GUSB3PIPECTL_SUSPHY);
-    MmioOr32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0], DWC3_GUSB2PHYCFG_SUSPHY);
-    MemoryFence();
+    if (IsT8142) {
+      // T8142 dis_u3_susphy_quirk (Linux dwc3-apple.c): keep USB3 SUSPHY clear so
+      // SuperSpeed links never hang resuming from U3; USB2 SUSPHY stays enabled.
+      MmioAnd32((UINTN)&Dwc3Controller->GUsb3PipeCtl[0], ~(UINT32)DWC3_GUSB3PIPECTL_SUSPHY);
+      MmioOr32((UINTN)&Dwc3Controller->GUsb2PhyCfg[0], DWC3_GUSB2PHYCFG_SUSPHY);
+      MemoryFence();
+    } else {
+      // T8122 / T6031 enables both USB3 and USB2 SUSPHY.
+      Dwc3EnableSusphy(Dwc3Controller);
+    }
   }
 
   //

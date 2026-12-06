@@ -54,6 +54,7 @@
 #include "AuraJ813DisplayDevice.h"
 #include "AuraJ516cGpuDevice.h"
 #include "AuraJ813UsbDevices.h"
+#include "AuraJ516cUsbDevices.h"
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 #define APPLE_ANS_ACPI_OEM_TABLE_ID  "APPLEANS"
@@ -4533,7 +4534,8 @@ AppleApplyUsbDisabledPolicy (
 
   // Other platform tables retain their existing publication policy.
   if ((Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')) ||
-      (CompareMem (&Header->OemTableId, "J813", 4) != 0))
+      ((CompareMem (&Header->OemTableId, "J813", 4) != 0) &&
+       (CompareMem (&Header->OemTableId, "J516", 4) != 0)))
   {
     return EFI_SUCCESS;
   }
@@ -4567,8 +4569,10 @@ AppleApplyUsbDisabledPolicy (
   {
     AML_NODE_HANDLE  X0Node = NULL;
     AML_NODE_HANDLE  X1Node = NULL;
+    AML_NODE_HANDLE  X2Node = NULL;
     UINT64           X0En   = (!Disabled && (dt_get ("usb-drd0") != NULL)) ? 1 : 0;
     UINT64           X1En   = (!Disabled && (dt_get ("usb-drd1") != NULL)) ? 1 : 0;
+    UINT64           X2En   = (!Disabled && (dt_get ("usb-drd2") != NULL)) ? 1 : 0;
 
     if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X0EN", &X0Node)) && (X0Node != NULL)) {
       Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X0Node, X0En);
@@ -4582,6 +4586,12 @@ AppleApplyUsbDisabledPolicy (
         goto Done;
       }
     }
+    if (!EFI_ERROR (AmlFindNode (Root, "\\_SB.X2EN", &X2Node)) && (X2Node != NULL)) {
+      Status = AmlNameOpUpdateInteger ((AML_OBJECT_NODE_HANDLE)X2Node, X2En);
+      if (EFI_ERROR (Status)) {
+        goto Done;
+      }
+    }
     Status = AmlSerializeDefinitionBlock (Root, &Updated);
     if (!EFI_ERROR (Status)) {
       gBS->FreePool (*Table);
@@ -4589,8 +4599,8 @@ AppleApplyUsbDisabledPolicy (
       Updated = NULL;
       DEBUG ((
         DEBUG_INIT | DEBUG_INFO,
-        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu)\n",
-        Disabled, X0En, X1En
+        "Aura USB: policy applied (AUSD=%u X0EN=%llu X1EN=%llu X2EN=%llu)\n",
+        Disabled, X0En, X1En, X2En
         ));
     }
   }
@@ -5250,6 +5260,13 @@ AcpiPlatformEntryPoint (
   Status = AuraInstallJ813UsbTables (AcpiTable);
   if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
     DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI: SSDT installation failed: %r\n", Status));
+  }
+
+  // Publish J516c USB-C (TYPC / AURA6038) and USB4 (USB4 / AURA6039) devices
+  // with live ADT tunables when guest USB-C ports are active. Non-fatal.
+  Status = AuraInstallJ516cUsbTables (AcpiTable);
+  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
+    DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI (J516c): SSDT installation failed: %r\n", Status));
   }
 
   //
