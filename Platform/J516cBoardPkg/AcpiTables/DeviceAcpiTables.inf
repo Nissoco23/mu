@@ -21,6 +21,7 @@
   MCFG.aslc
   MTP.asl
   PBTN.asl
+  SENS.asl
   SMCG.asl
 
 [Packages]
