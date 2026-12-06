@@ -1,19 +1,16 @@
 /** @file
-  J813 (Mac17,3 / T8142 / M5) Dynamic USB-C & USB4/Thunderbolt ACPI Publisher.
+  Unified Apple Silicon Dynamic USB-C & USB4/Thunderbolt ACPI Publisher.
 
   Extracts live iBoot ADT tunables and router DROM into EfiReservedMemoryType
   handoff buffers (zero proprietary blobs in firmware or driver sources) and
-  publishes:
-    - \_SB.TYPC (ACPI\AURA8158): AppleTypeC.sys (Ace3 SPMI + T8142 ATCPHY + PIPEHANDLER)
-    - \_SB.USB4 (ACPI\AURA8159): AppleUsb4.sys  (T8142 Type-7 ACIO + DART + TBT PCIe)
-
-  Only guest-owned ports surviving Aura's proxy-port strip are published.
+  publishes board-configured TYPC (AppleTypeC.sys) and USB4 (AppleUsb4.sys)
+  SSDTs for guest-owned ports surviving Aura's proxy-port strip.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
 **/
 
-#ifndef AURA_J813_USB_DEVICES_H_
-#define AURA_J813_USB_DEVICES_H_
+#ifndef AURA_USB_ACPI_PUBLISHER_H_
+#define AURA_USB_ACPI_PUBLISHER_H_
 
 #include <Protocol/AcpiTable.h>
 #include <Uefi.h>
@@ -87,8 +84,8 @@ typedef struct {
 #pragma pack(pop)
 
 EFI_STATUS
-AuraInstallJ813UsbTables (
+AuraInstallUsbTables (
   IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
   );
 
-#endif /* AURA_J813_USB_DEVICES_H_ */
+#endif /* AURA_USB_ACPI_PUBLISHER_H_ */
