@@ -525,7 +525,7 @@ class J804WindowsAcpiContract(unittest.TestCase):
     def test_platform_ssdts(self) -> None:
         flags = build_flags()
         ids = sorted(t[16:24] for t in find_tables("SSDT"))
-        want = sorted([b"AURA804N"]
+        want = sorted([b"AURA804N", b"J804AUD0", b"J804ISP0"]
                       + ([b"J804XHC1"] if flags["J804_WINDOWS_USB"] else [])
                       + ([b"J804GPU0"] if flags["J804_WINDOWS_GPU"] else [])
                       + ([b"J804GPU0"] if flags["J804_WINDOWS_SCANOUT"] else [])

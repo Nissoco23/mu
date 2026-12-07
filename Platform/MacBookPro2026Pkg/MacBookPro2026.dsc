@@ -303,6 +303,9 @@
   MacBookPro2026Pkg/Drivers/J804AcpiDxe/J804AcpiDxe.inf
   MacBookPro2026Pkg/AcpiTables/J804N1Ssdt.inf
   MacBookPro2026Pkg/Drivers/J804N1AcpiDxe/J804N1AcpiDxe.inf
+  MacBookPro2026Pkg/AcpiTables/J804AudioSsdt.inf
+  MacBookPro2026Pkg/AcpiTables/J804Isp0Ssdt.inf
+  MacBookPro2026Pkg/Drivers/J804MediaAcpiDxe/J804MediaAcpiDxe.inf
 !if $(J804_WINDOWS_VUART) == TRUE
   MacBookPro2026Pkg/AcpiTables/J804Dbg2Table.inf
 !endif
