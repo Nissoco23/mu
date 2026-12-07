@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
 # J804 (MacBook Pro 14-inch, M6, T8152): conditionally install the gated Audio
-# (\_SB.AOPA, NTAS0081) and FaceTime HD Camera ISP (\_SB.ISP0, AURA8190) SSDTs
-# when Aura EL2 J8MEDCAP reports them prepared.
+# (\_SB.AOPA, NTAS0081), FaceTime HD Camera ISP (\_SB.ISP0, AURA8190), and
+# Touch ID (\_SB.MESA, NTAS00B0) SSDTs when Aura EL2 J8MEDCAP reports them
+# prepared.
 #
 [Defines]
   INF_VERSION = 0x00010005

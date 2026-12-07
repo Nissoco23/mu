@@ -91,6 +91,7 @@ SSDT_GPU0 = ACPI_SRC / "SsdtGpu0.asl"
 SSDT_INP0 = ACPI_SRC / "SsdtInp0.asl"
 SSDT_GPU0_SCN = ACPI_SRC / "SsdtGpu0Scn.asl"
 SSDT_N1 = ACPI_SRC / "SsdtN1.asl"
+SSDT_MESA = ACPI_SRC / "SsdtMesa.asl"
 N1_HANDOFF_H = REPO / "Platform" / "MacBookPro2026Pkg" / "Include" / "J804N1Handoff.h"
 SCANOUT_HOST_TEST = REPO / "Tools" / "HostTests" / "J804ScanoutHandshake"
 GPU_HANDOFF_H = REPO / "Silicon" / "Apple" / "AppleSiliconPkg" / "Include" / "J804GpuHandoff.h"
@@ -522,10 +523,17 @@ class J804WindowsAcpiContract(unittest.TestCase):
         self.assertEqual(len(ssdts), 1, "exactly one AURA804N SSDT")
         check_n1_ssdt(self, ssdts[0])
 
+    def test_mesa_ssdt(self) -> None:
+        ssdts = [t for t in find_tables("SSDT") if t[16:24] == b"J804MES0"]
+        self.assertNotIn("MESA", {d["name"] for d in devices(find_table("DSDT"))},
+                         "MESA is never in the DSDT")
+        self.assertEqual(len(ssdts), 1, "exactly one J804MES0 SSDT")
+        check_mesa_ssdt(self, ssdts[0])
+
     def test_platform_ssdts(self) -> None:
         flags = build_flags()
         ids = sorted(t[16:24] for t in find_tables("SSDT"))
-        want = sorted([b"AURA804N", b"J804AUD0", b"J804ISP0"]
+        want = sorted([b"AURA804N", b"J804AUD0", b"J804ISP0", b"J804MES0"]
                       + ([b"J804XHC1"] if flags["J804_WINDOWS_USB"] else [])
                       + ([b"J804GPU0"] if flags["J804_WINDOWS_GPU"] else [])
                       + ([b"J804GPU0"] if flags["J804_WINDOWS_SCANOUT"] else [])
@@ -558,6 +566,32 @@ def check_n1_ssdt(case: unittest.TestCase, ssdt: bytes) -> None:
                       ("qword", 0x31A00000C, 0x31A00000F, 0x4),
                       ("qword", 0xB80000000, 0xB805FFFFF, 0x600000)],
                      "6 J804 N1 QWord memory windows, no interrupts")
+
+
+def check_mesa_ssdt(case: unittest.TestCase, ssdt: bytes) -> None:
+    """The gated J804 Touch ID SSDT: only \\_SB.MESA (NTAS00B0) with 5 J804 windows."""
+    case.assertTrue(length_ok(ssdt))
+    case.assertTrue(checksum_ok(ssdt), "SSDT checksum")
+    case.assertEqual(ssdt[10:16], b"AURORA")
+    case.assertEqual(ssdt[16:24], b"J804MES0")
+    devs = {d["name"]: d for d in devices(ssdt)}
+    case.assertEqual(set(devs), {"MESA"}, "the SSDT declares MESA and nothing else")
+    mesa = devs["MESA"]
+    case.assertEqual(mesa["_HID"], "NTAS00B0")
+    case.assertEqual(mesa["_UID"], 0)
+    case.assertEqual(mesa["_CCA"], 1)
+    case.assertEqual(mesa["_STA"], 0x0F)
+    case.assertEqual(resources(mesa["_CRS"]),
+                     [("qword", 0xF70024000, 0xF70027FFF, 0x4000),
+                      ("qword", 0x331108000, 0x33110BFFF, 0x4000),
+                      ("qword", 0xF70028000, 0xF7002BFFF, 0x4000),
+                      ("qword", 0xF70014000, 0xF70023FFF, 0x10000),
+                      ("qword", 0xF81000000, 0xF813FFFFF, 0x400000)],
+                     "5 J804 Mesa QWord memory windows in exact contract order, no interrupts")
+    crs = mesa["_CRS"]
+    # Type-specific flags: bit 0 read-write, bits 2:1 memory type (0 non-cacheable).
+    case.assertEqual([crs[5 + 46 * i] for i in range(5)], [0x01, 0x01, 0x01, 0x00, 0x01],
+                     "mbox/spi2/gpio NC RW, handoff NC RO, DMA arena NC RW")
 
 
 def check_xhc1_ssdt(case: unittest.TestCase, ssdt: bytes, h: dict[str, int]) -> None:
@@ -1226,6 +1260,37 @@ int main(void) {
                            check=True, capture_output=True)
             out = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
             self.assertIn("J804_N1_VALIDATOR PASS", out.stdout)
+
+
+class J804WindowsMesaContract(unittest.TestCase):
+    """Gated J804 Touch ID SSDT (J804MES0 / NTAS00B0) and J804MediaAcpiDxe contract."""
+
+    def test_sources(self) -> None:
+        dsdt = (ACPI_SRC / "DSDT.asl").read_text().split("DefinitionBlock", 1)[1]
+        self.assertNotIn("MESA", dsdt, "MESA is never in the DSDT")
+        self.assertNotIn("NTAS00B0", dsdt, "NTAS00B0 is never in the DSDT")
+        inf = (ACPI_SRC / "J804MesaSsdt.inf").read_text()
+        guid = re.search(r"FILE_GUID = ([0-9A-F-]+)", inf).group(1)
+        driver = (REPO / "Platform" / "MacBookPro2026Pkg" / "Drivers" / "J804MediaAcpiDxe"
+                  / "J804MediaAcpiDxe.c").read_text()
+        g = guid.split("-")
+        c_guid = (f"0x{g[0].lower()}, 0x{g[1].lower()}, 0x{g[2].lower()}, {{ "
+                  + ", ".join(f"0x{g[3][i:i + 2].lower()}" for i in (0, 2)) + ", "
+                  + ", ".join(f"0x{g[4][i:i + 2].lower()}" for i in range(0, 12, 2)) + " }")
+        self.assertIn(c_guid, driver, "J804MediaAcpiDxe installs the J804MesaSsdt FILE_GUID")
+        self.assertIn("J804_MEDIA_CAP_MESA", driver, "J804MediaAcpiDxe gates MESA on J8MEDCAP bit 2")
+        self.assertIn("(1ULL << 2)", driver, "J804_MEDIA_CAP_MESA is J8MEDCAP bit 2")
+        dsc = DSC.read_text()
+        self.assertIn("MacBookPro2026Pkg/AcpiTables/J804MesaSsdt.inf", dsc)
+        fdf = FDF.read_text()
+        self.assertIn("MacBookPro2026Pkg/AcpiTables/J804MesaSsdt.inf", fdf)
+
+    @unittest.skipUnless(shutil.which("iasl"), "needs iasl")
+    def test_ssdt_compiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["iasl", "-vs", "-p", str(Path(tmp) / "SsdtMesa"), str(SSDT_MESA)],
+                           check=True, capture_output=True)
+            check_mesa_ssdt(self, (Path(tmp) / "SsdtMesa.aml").read_bytes())
 
 
 class J804WindowsHandoffContract(unittest.TestCase):

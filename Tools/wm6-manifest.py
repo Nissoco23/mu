@@ -145,11 +145,13 @@ SCANOUT_IRQ = struct.pack('<I', 992)
 N1_SSDT_OEM_TABLE_ID = b'AURA804N'
 N1_FV_DRIVERS = ('J804N1AcpiDxe',)
 N1_HID = b'AURA8040'
-# Gated J804 Borealis Audio (NTAS0081) and FaceTime ISP (AURA8190) SSDTs:
-# carried in FVMAIN and installed at runtime by J804MediaAcpiDxe only when
-# the Aura handoff nodes validate.
+# Gated J804 Borealis Audio (NTAS0081), FaceTime ISP (AURA8190), and Touch ID
+# (NTAS00B0) SSDTs: carried in FVMAIN and installed at runtime by
+# J804MediaAcpiDxe only when Aura EL2 J8MEDCAP reports them ready.
 AUDIO_SSDT_OEM_TABLE_ID = b'J804AUD0'
 ISP_SSDT_OEM_TABLE_ID = b'J804ISP0'
+MESA_SSDT_OEM_TABLE_ID = b'J804MES0'
+MESA_HID = b'NTAS00B0'
 # DBG2's namespace string for the vUART (ASCII, NUL-terminated; ACPI 6.4 DBG2
 # Device Information structure, NamespaceString).
 DBG2_COM0 = b'\\_SB.COM0\0'
@@ -459,7 +461,7 @@ def main():
         # INP0 only in the J804INP0 SSDT, which only an input build carries;
         # N1PC only in the AURA804N SSDT, dynamically gated by J804N1AcpiDxe.
         ssdt = list({t['blob'] for t in acpi if t['signature'] == 'SSDT'})
-        for name in ('XHC1', 'GPU0', 'INP0', 'N1PC', 'AOPA', 'ISP0'):
+        for name in ('XHC1', 'GPU0', 'INP0', 'N1PC', 'AOPA', 'ISP0', 'MESA'):
             if len(dsdt) == 1 and dsdt_has_sb_device(dsdt[0], name):
                 failures.append(f'the DSDT declares Device (\\_SB.{name}); it belongs in the '
                                 'gated SSDT')
@@ -474,7 +476,8 @@ def main():
                        INPUT_SSDT_OEM_TABLE_ID: ('INP0', inp, INPUT_FLAG),
                        N1_SSDT_OEM_TABLE_ID: ('N1PC', 'TRUE', 'J804_WINDOWS_N1'),
                        AUDIO_SSDT_OEM_TABLE_ID: ('AOPA', 'TRUE', 'J804_WINDOWS_MEDIA'),
-                       ISP_SSDT_OEM_TABLE_ID: ('ISP0', 'TRUE', 'J804_WINDOWS_MEDIA')}
+                       ISP_SSDT_OEM_TABLE_ID: ('ISP0', 'TRUE', 'J804_WINDOWS_MEDIA'),
+                       MESA_SSDT_OEM_TABLE_ID: ('MESA', 'TRUE', 'J804_WINDOWS_MEDIA')}
         by_id = {}
         for blob in ssdt:
             by_id.setdefault(blob[16:24], []).append(blob)
@@ -519,6 +522,9 @@ def main():
         for blob in by_id.get(N1_SSDT_OEM_TABLE_ID, [])[:1]:
             if N1_HID not in blob:
                 failures.append(f'the AURA804N SSDT does not carry _HID {N1_HID.decode()}')
+        for blob in by_id.get(MESA_SSDT_OEM_TABLE_ID, [])[:1]:
+            if MESA_HID not in blob:
+                failures.append(f'the J804MES0 SSDT does not carry _HID {MESA_HID.decode()}')
     if leaks:
         failures.append(f'{len(leaks)} build-host paths in PE files or ACPI tables')
 
