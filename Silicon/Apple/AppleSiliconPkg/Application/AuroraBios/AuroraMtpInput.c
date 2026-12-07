@@ -24,6 +24,7 @@
 #include <Library/DebugLib.h>
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/PcdLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/BlockIo.h>
@@ -1042,6 +1043,20 @@ LoadTrackpadFirmwareContainer (
         }
         File->Close (File);
       }
+      if (!EFI_ERROR (Root->Open (Root, &File, L"\\EFI\\Aurora\\tpmtfw-j516c.bin", EFI_FILE_MODE_READ, 0)) && File != NULL) {
+        ReadSz = MaxBytes;
+        if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
+            ReadSz >= AURORA_MTP_FW_HDR_SIZE &&
+            MtpRdLe32 (OutBuf) == AURORA_MTP_FW_MAGIC) {
+          *OutLen = ReadSz;
+          AsciiStrCpyS (SourceOut, SourceCap, "ESP");
+          File->Close (File);
+          Root->Close (Root);
+          FreePool (Handles);
+          return TRUE;
+        }
+        File->Close (File);
+      }
       Root->Close (Root);
     }
     FreePool (Handles);
@@ -1659,9 +1674,9 @@ AuroraMtpHwInit (
     return FALSE;
   }
 
-  Ctx->StagingVa   = AURA_J813_MTP_STAGING_BASE;
-  Ctx->StagingDva  = AURORA_J813_MTP_STAGING_DVA;
-  Ctx->StagingSize = (UINT32)AURA_J813_MTP_STAGING_SIZE;
+  Ctx->StagingVa   = PcdGet64 (PcdAppleMtpStagingBase);
+  Ctx->StagingDva  = PcdGet64 (PcdAppleMtpStagingDva);
+  Ctx->StagingSize = PcdGet32 (PcdAppleMtpStagingSize);
 
   // Mask channel-1 IRQ while UEFI polls DockChannel directly
   {
@@ -1736,7 +1751,7 @@ AuroraMtpHwInit (
   }
 
   // Step 4: Load tpmtfw.bin (ESP or Windows NTFS) & bootstrap MultiTouch Trackpad!
-  if (Ctx->MultiTouch.Present) {
+  if (Ctx->MultiTouch.Present && Ctx->StagingVa != 0ULL && Ctx->StagingSize >= 0x10000u) {
     UINT8  *FwContainer = AllocatePool (AURORA_MTP_FW_MAX_CONTAINER);
     UINTN  FwLen        = 0;
 

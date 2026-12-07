@@ -140,6 +140,12 @@
   # before continuing to the OS. FALSE preserves instant unattended boot.
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|FALSE|BOOLEAN|0x00004735
 
+  # Platform-specific reserved physical staging window for MTP preboot firmware
+  # handoff (0 disables staging-area writes on platforms without a carveout).
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x0|UINT64|0x00004736
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingDva|0x01800000|UINT64|0x00004737
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingSize|0x00100000|UINT32|0x00004738
+
   # Exclusive J516c unified GPU+panel resource owner (AURA6031 / GPUF.asl):
   # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|FALSE|BOOLEAN|0x00004790

@@ -151,7 +151,7 @@ LoadConfigFromEsp (
 
     {
       EFI_FILE_PROTOCOL  *EfiDir = NULL;
-      if (!EFI_ERROR (Root->Open (Root, &EfiDir, L"\\EFI", EFI_FILE_MODE_READ, 0)) && EfiDir != NULL) {
+      if (!EFI_ERROR (Root->Open (Root, &EfiDir, L"\\EFI", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && EfiDir != NULL) {
         *EspWritable = TRUE;
         EfiDir->Close (EfiDir);
       }
@@ -340,10 +340,16 @@ SaveBiosConfig (
          );
 
   EspSt = SaveConfigToEsp (&Host->State.Config);
+  Host->State.Info.EspWritable = !EFI_ERROR (EspSt);
   if (!EFI_ERROR (EspSt)) {
     Host->State.Info.EspConfigFound = TRUE;
-    Host->State.Info.EspWritable    = TRUE;
   }
+  DEBUG ((
+    DEBUG_ERROR,
+    "[AURORA SETUP] Saved config: Virt=%u EspSt=%r\r\n",
+    Host->State.Config.VirtualizationEnable,
+    EspSt
+    ));
   CommitBootOrderVariable (Host);
   CopyMem (&Host->State.SavedConfig, &Host->State.Config, sizeof (AURORA_BIOS_CONFIG));
 }
@@ -482,6 +488,48 @@ PopulateTelemetryAndBootOptions (
   Host->State.Info.CpuCores      = PcdGet32 (PcdCoreCount);
   Host->State.Info.TotalRamMiB   = PcdGet64 (PcdSystemMemorySize) / (1024ULL * 1024ULL);
   Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+
+  // Populate dynamic platform & SoC identity from SMBIOS/SoC PCDs
+  {
+    CONST CHAR8  *SysModel   = (CONST CHAR8 *)PcdGetPtr (PcdSmbiosSystemModel);
+    CONST CHAR8  *SysNumber  = (CONST CHAR8 *)PcdGetPtr (PcdSmbiosSystemModelNumber);
+    CONST CHAR8  *CpuModel   = (CONST CHAR8 *)PcdGetPtr (PcdSmbiosCpuModel);
+    CONST CHAR8  *CpuIdent   = (CONST CHAR8 *)PcdGetPtr (PcdSmbiosCpuIdentifier);
+
+    if (SysModel != NULL && SysModel[0] != '\0') {
+      if (SysNumber != NULL && SysNumber[0] != '\0') {
+        AsciiSPrint (
+          Host->State.Info.PlatformName,
+          sizeof (Host->State.Info.PlatformName),
+          "%a (%a)",
+          SysModel,
+          SysNumber
+          );
+      } else {
+        AsciiStrCpyS (Host->State.Info.PlatformName, sizeof (Host->State.Info.PlatformName), SysModel);
+      }
+    }
+    if (CpuModel != NULL && CpuModel[0] != '\0') {
+      if (CpuIdent != NULL && CpuIdent[0] != '\0') {
+        AsciiSPrint (
+          Host->State.Info.SocName,
+          sizeof (Host->State.Info.SocName),
+          "%a (%a) %u-Core",
+          CpuModel,
+          CpuIdent,
+          Host->State.Info.CpuCores
+          );
+      } else {
+        AsciiSPrint (
+          Host->State.Info.SocName,
+          sizeof (Host->State.Info.SocName),
+          "%a %u-Core",
+          CpuModel,
+          Host->State.Info.CpuCores
+          );
+      }
+    }
+  }
 
   {
     ARM_HVC_ARGS  Call;

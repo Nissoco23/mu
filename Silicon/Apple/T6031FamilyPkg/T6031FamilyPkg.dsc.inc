@@ -67,6 +67,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0x391200000
 
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x6031
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10100000000
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
 
   #

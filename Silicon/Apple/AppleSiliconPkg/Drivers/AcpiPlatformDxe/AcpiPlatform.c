@@ -56,11 +56,9 @@
 #include "AuraJ516cGpuDevice.h"
 #include "AuraUsbAcpiPublisher.h"
 
+#include <AuroraNv2Ctl.h>
+
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
-#define AURORA_NV2_CTL_MAGIC         0x415552414E563243ULL  // "AURANV2C"
-#define AURORA_NV2_CTL_ACK           0x415552414E563241ULL  // "AURANV2A"
-#define AURORA_NV2_CTL_OP_QUERY      0ULL
-#define AURORA_NV2_CTL_CAP_ARMED     (1ULL << 1)
 
 STATIC
 BOOLEAN

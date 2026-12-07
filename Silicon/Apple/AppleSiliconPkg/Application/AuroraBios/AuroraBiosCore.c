@@ -456,8 +456,8 @@ AuroraBiosStateInit (
   State->Info.GopWidth  = (UINT32)GopWidth;
   State->Info.GopHeight = (UINT32)GopHeight;
   State->Info.GopBpp    = 32u;
-  BiosStrCpy (State->Info.PlatformName, sizeof (State->Info.PlatformName), "Apple Mac17,3 (J813)");
-  BiosStrCpy (State->Info.SocName, sizeof (State->Info.SocName), "Apple M5 (T8142) 10-Core");
+  BiosStrCpy (State->Info.PlatformName, sizeof (State->Info.PlatformName), "Apple Silicon Mac");
+  BiosStrCpy (State->Info.SocName, sizeof (State->Info.SocName), "Apple Silicon");
   BiosStrCpy (State->Info.FirmwareVersion, sizeof (State->Info.FirmwareVersion), "Aurora Mu 2026");
   BiosStrCpy (State->Info.MtpFwSource, sizeof (State->Info.MtpFwSource), "NONE");
 

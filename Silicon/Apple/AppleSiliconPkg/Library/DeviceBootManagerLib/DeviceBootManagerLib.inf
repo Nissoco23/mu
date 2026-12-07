@@ -68,7 +68,10 @@
   gDfciSettingsManagerVarNamespace
 
 [Protocols]
+  gEfiAcpiSdtProtocolGuid           ## CONSUMES
+  gEfiAcpiTableProtocolGuid         ## CONSUMES
   gEfiBlockIoProtocolGuid           ## CONSUMES
+  gEfiFirmwareVolume2ProtocolGuid   ## CONSUMES
   gMsOSKProtocolGuid                ## CONSUMES
   gMsSWMProtocolGuid                ## CONSUMES
   gTpmPpProtocolGuid                ## CONSUMES
@@ -87,6 +90,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios
+  gAppleSiliconPkgTokenSpaceGuid.PcdSocAcpiTableStorageFile
 
 [Depex]
   TRUE

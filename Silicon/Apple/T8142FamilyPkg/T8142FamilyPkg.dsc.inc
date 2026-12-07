@@ -85,6 +85,7 @@
   #
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|10|UINT32|0x00004406
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|2|UINT32|0x00004407
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10020000000
 
 #AIC/GIC configuration settings
   #

@@ -72,5 +72,12 @@
   gArmTokenSpaceGuid.PcdSystemMemorySize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813GpuLocalPool
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingDva
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingSize
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
   gPcBdsPkgTokenSpaceGuid.PcdShellFile
