@@ -5,7 +5,7 @@
 // identity, /arm-io/dcp and /arm-io/disp0 present, and all seven iBoot GPU DRAM
 // regions validate wholly outside UEFI System Memory.
 //
-// _CRS contract (16 QWordMemory descriptors + 1 Interrupt, Pure-UMA):
+// _CRS contract (16 QWordMemory descriptors + 2 Interrupts, Pure-UMA):
 //   0  SGX MMIO (RGX + Fender + PMGR_GFX + GFXCAXI2AF): 0x408000000 + 0x2000000
 //   1  GFX-ASC MMIO (iop,ascwrap-v6 + agx_mbox +0x8000): 0x40A400000 + 0x6C000
 //   2  gfx-handoff          (patched from /arm-io/sgx)
@@ -22,8 +22,8 @@
 //  13  disp-2               0x385344000 + 0x4000
 //  14  disp-3 (vbar+ASC+mb) 0x386800000 + 0x800000
 //  15  disp-4 (telemetry)   0x2903D0000 + 0x4000
-//  IRQ 992 -> AIC3 1246 (agx_mbox recv-not-empty); DCP mailbox is polled
-//  (leaving AIC3 1032 masked avoids an unacked level-triggered IRQ storm).
+//  IRQ 992 -> AIC3 1246 (agx_mbox recv-not-empty)
+//  IRQ 993 -> AIC3 1032 (dcp_mbox recv-not-empty; IRQ-driven D594 completion)
 DefinitionBlock ("GPUF.aml", "SSDT", 2, "AURORA", "AURA603F", 1)
 {
     Scope (\_SB)
@@ -78,12 +78,13 @@ DefinitionBlock ("GPUF.aml", "SSDT", 2, "AURORA", "AURA603F", 1)
                 // 15: disp-4 (telemetry / pmgr)
                 QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed,
                     NonCacheable, ReadWrite, 0, 0x2903D0000, 0x2903D3FFF, 0, 0x4000)
-                // Aliased recv-not-empty IRQ (Aura hv_aic_aliases_t6031 & T6031 CSRT):
+                // Aliased recv-not-empty IRQs (Aura hv_aic_aliases_t6031 & T6031 CSRT):
                 //   992 -> AIC3 1246 (agx_mbox recv-not-empty)
-                // DCP mailbox (993 -> 1032) stays polled by AppleDisplay.
+                //   993 -> AIC3 1032 (dcp_mbox recv-not-empty)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
                 {
-                    992
+                    992,
+                    993
                 }
             })
         }

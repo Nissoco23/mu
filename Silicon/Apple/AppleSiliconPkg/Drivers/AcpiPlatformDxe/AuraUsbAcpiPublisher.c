@@ -1,0 +1,1098 @@
+/** @file
+  Unified Apple Silicon Dynamic USB-C & USB4/Thunderbolt ACPI Publisher.
+
+  Extracts live iBoot ADT tunables and router DROM into two 64 KiB
+  EfiReservedMemoryType handoff buffers (one for TYPC, one for USB4) and
+  dynamically installs their SSDTs with exact, disjoint MMIO windows and
+  verified Aura AIC3 GSIVs driven from a declarative per-board descriptor.
+
+  SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
+**/
+
+#include <PiDxe.h>
+#include <IndustryStandard/Acpi.h>
+#include <Library/AmlLib/AmlLib.h>
+#include <Library/AppleDTLib.h>
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/CacheMaintenanceLib.h>
+#include <Library/DebugLib.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/PrintLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+
+#include "AuraUsbAcpiPublisher.h"
+
+#define AURA_USB_MAX_PORTS_CAP       4U
+#define AURA_USB_MAX_SECTIONS_CAP    128U
+#define AURA_USB_USB4_IRQS_PER_PORT  7U
+#define AURA_USB_MAX_TYPEC_IRQS      2U
+
+/* T8122/T8142 CIO RX lane quirk from Aura kboot_atc.c: clear BIT(1) at +0x480. */
+#define AUSPMA_RX_TOP_PMAFSM_RX_CTRL                     0x480U
+#define AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START (1U << 1)
+
+STATIC CONST EFI_GUID  mDsdPropertiesGuid = {
+  0xdaffd814, 0x6eba, 0x4d8c,
+  { 0x8a, 0x91, 0xbc, 0x9b, 0xbf, 0x4a, 0xa3, 0x01 }
+};
+
+#pragma pack(push, 1)
+typedef struct {
+  UINT32  Location; /* [23:0]=offset, [31:24]=width_bits */
+  UINT32  Mask;
+  UINT32  Value;
+} ADT_COMPACT_TUNABLE;
+
+typedef struct {
+  UINT32  Offset;
+  UINT32  SizeBytes;
+  UINT64  Mask;
+  UINT64  Value;
+} ADT_LOCAL_TUNABLE;
+#pragma pack(pop)
+
+typedef struct {
+  CONST CHAR8  *AdtName;
+  UINT16       SectionId;
+  UINT32       RegOffset;
+  UINT32       RegSize;
+  BOOLEAN      LocalFormat; /* TRUE = 24-byte ADT_LOCAL_TUNABLE, FALSE = 12-byte ADT_COMPACT_TUNABLE */
+} TUNABLE_SPEC;
+
+typedef struct {
+  UINT64  Base;
+  UINT64  Size;
+} AURA_USB_MMIO_WINDOW;
+
+typedef struct {
+  UINT64   Offset;
+  UINT64   Size;
+  BOOLEAN  IsAxi2af;
+} AURA_USB_PORT_WINDOW;
+
+typedef struct {
+  UINT32                      ChipId;
+  UINT32                      BoardId;
+  CONST CHAR8                 *BoardName;
+  CONST CHAR8                 *PolicyChosenProp; /* Optional /chosen u32 == 1 opt-in */
+  UINT32                      MaxPorts;
+  UINT32                      MaxSections;
+
+  CONST CHAR8                 *TypecOemTableId;
+  CONST CHAR8                 *TypecHid;
+  CONST CHAR8                 *Usb4OemTableId;
+  CONST CHAR8                 *Usb4Hid;
+
+  UINT64                      AtcPortBase;
+  UINT64                      AtcPortStride;
+  UINT32                      Axi2afAliasPort; /* 0xFF if none */
+  UINT64                      Axi2afAliasIpa;
+
+  /* TYPC shared resources: 3 pre-handoff, handoff at index 3, optional 1 post-handoff. */
+  AURA_USB_MMIO_WINDOW        TypecPreHandoffMmio[3];
+  AURA_USB_MMIO_WINDOW        TypecPostHandoffMmio; /* Size == 0 if absent */
+  CONST AURA_USB_PORT_WINDOW  *TypecPortWindows;
+  UINTN                       TypecPortWindowCount;
+  UINT32                      TypecIrqs[AURA_USB_MAX_TYPEC_IRQS];
+  UINTN                       TypecIrqCount;
+
+  /* USB4 shared resources: 3 pre-handoff, handoff at index 3, optional 1 post-handoff. */
+  AURA_USB_MMIO_WINDOW        Usb4PreHandoffMmio[3];
+  AURA_USB_MMIO_WINDOW        Usb4PostHandoffMmio; /* Size == 0 if absent */
+  CONST AURA_USB_MMIO_WINDOW  *Usb4PortWindows;    /* Offsets relative to AtcPortBase + p * Stride */
+  UINTN                       Usb4PortWindowCount;
+  UINT64                      EcamBase;
+  UINT64                      EcamStride;
+  UINT64                      EcamMapSize;
+  UINT32                      Usb4PortIrqs[AURA_USB_MAX_PORTS_CAP][AURA_USB_USB4_IRQS_PER_PORT];
+  UINT32                      Apciec0MsiGsivBase;  /* 0 if not emitted */
+
+  BOOLEAN                     HasLioaTunable;
+  CONST TUNABLE_SPEC          *AcioTunables;
+  UINTN                       AcioTunableCount;
+  CONST TUNABLE_SPEC          *ApciecTunables;
+  UINTN                       ApciecTunableCount;
+  UINT32                      DartTunableRegSize;
+} AURA_USB_BOARD_DESC;
+
+/* ATCPHY tunable table matching Aura src/kboot_atc.c atc_tunables_t8122[]. */
+STATIC CONST TUNABLE_SPEC  mAtcPhyLioaTunable = {
+  "tunable_ATCAXI2AF_LIOA_IOA", AURA_USBC_SEC_ATCPHY_LIOA, 0x00000U, 0x04000U, FALSE
+};
+
+STATIC CONST TUNABLE_SPEC  mAtcPhyTunables[] = {
+  { "tunable_ATC0AXI2AF",          AURA_USBC_SEC_ATCPHY_AXI2AF,    0x00000U, 0x08000U, FALSE },
+  { "tunable_ATC_FABRIC",          AURA_USBC_SEC_ATCPHY_COMMON_B,  0x44000U, 0x04000U, FALSE },
+  { "tunable_CIO3PLL_CORE",        AURA_USBC_SEC_ATCPHY_COMMON_B,  0x02A00U, 0x00200U, FALSE },
+  { "tunable_CIO3PLL_TOP",         AURA_USBC_SEC_ATCPHY_COMMON_B,  0x02800U, 0x00200U, FALSE },
+  { "tunable_ACIOPHY_LANE_USBC0",  AURA_USBC_SEC_ATCPHY_COMMON_B,  0x05000U, 0x01000U, FALSE },
+  { "tunable_ACIOPHY_PLL_TOP",     AURA_USBC_SEC_ATCPHY_COMMON_B,  0x01000U, 0x04000U, FALSE },
+  { "tunable_ACIOPHY_TOP",         AURA_USBC_SEC_ATCPHY_COMMON_B,  0x00000U, 0x04000U, FALSE },
+  { "tunable_AUSCMN_DIG",          AURA_USBC_SEC_ATCPHY_COMMON_B,  0x00800U, 0x00200U, FALSE },
+  { "tunable_AUSPLL_CORE",         AURA_USBC_SEC_ATCPHY_COMMON_B,  0x02200U, 0x04000U, FALSE },
+  { "tunable_AUX_TOP",             AURA_USBC_SEC_ATCPHY_COMMON_B,  0x16000U, 0x04000U, FALSE },
+  { "tunable_AUSCMN_SHM",          AURA_USBC_SEC_ATCPHY_COMMON_B,  0x00A00U, 0x00200U, FALSE },
+  { "tunable_CLKMON_CFG",          AURA_USBC_SEC_ATCPHY_COMMON_B,  0x02600U, 0x00100U, FALSE },
+  { "tunable_CIO_SHIM",            AURA_USBC_SEC_ATCPHY_COMMON_B,  0x04000U, 0x04000U, FALSE },
+  { "tunable_LN0_RX_TOP_USB_DFLT", AURA_USBC_SEC_ATCPHY_LANE0_USB, 0x09000U, 0x01000U, FALSE },
+  { "tunable_LN0_RX_TOP_USB_EQA",  AURA_USBC_SEC_ATCPHY_LANE0_USB, 0x09000U, 0x01000U, FALSE },
+  { "tunable_LN0_RX_EQ_USB_EQA",   AURA_USBC_SEC_ATCPHY_LANE0_USB, 0x0A000U, 0x01000U, FALSE },
+  { "tunable_LN0_RX_SHM_USB_DFLT", AURA_USBC_SEC_ATCPHY_LANE0_USB, 0x0B000U, 0x01000U, FALSE },
+  { "tunable_LN0_TX_TOP_USB_DFLT", AURA_USBC_SEC_ATCPHY_LANE0_USB, 0x0C000U, 0x01000U, FALSE },
+  { "tunable_LN0_TX_SHM_USB_DFLT", AURA_USBC_SEC_ATCPHY_LANE0_USB, 0x0D000U, 0x01000U, FALSE },
+  { "tunable_LN0_RX_TOP_CIO_DFLT", AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x09000U, 0x01000U, FALSE },
+  { "tunable_LN0_RX_EQ_CIO_EQA",   AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x0A000U, 0x01000U, FALSE },
+  { "tunable_LN0_RX_SHM_CIO_DFLT", AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x0B000U, 0x01000U, FALSE },
+  { "tunable_LN0_TX_TOP_CIO_DFLT", AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x0C000U, 0x01000U, FALSE },
+  { "tunable_LN0_TX_SHM_CIO_DFLT", AURA_USBC_SEC_ATCPHY_LANE0_CIO, 0x0D000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_TOP_USB_DFLT", AURA_USBC_SEC_ATCPHY_LANE1_USB, 0x10000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_TOP_USB_EQA",  AURA_USBC_SEC_ATCPHY_LANE1_USB, 0x10000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_EQ_USB_EQA",   AURA_USBC_SEC_ATCPHY_LANE1_USB, 0x11000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_SHM_USB_DFLT", AURA_USBC_SEC_ATCPHY_LANE1_USB, 0x12000U, 0x01000U, FALSE },
+  { "tunable_LN1_TX_TOP_USB_DFLT", AURA_USBC_SEC_ATCPHY_LANE1_USB, 0x13000U, 0x01000U, FALSE },
+  { "tunable_LN1_TX_SHM_USB_DFLT", AURA_USBC_SEC_ATCPHY_LANE1_USB, 0x14000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_TOP_CIO_DFLT", AURA_USBC_SEC_ATCPHY_LANE1_CIO, 0x10000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_EQ_CIO_EQA",   AURA_USBC_SEC_ATCPHY_LANE1_CIO, 0x11000U, 0x01000U, FALSE },
+  { "tunable_LN1_RX_SHM_CIO_DFLT", AURA_USBC_SEC_ATCPHY_LANE1_CIO, 0x12000U, 0x01000U, FALSE },
+  { "tunable_LN1_TX_TOP_CIO_DFLT", AURA_USBC_SEC_ATCPHY_LANE1_CIO, 0x13000U, 0x01000U, FALSE },
+  { "tunable_LN1_TX_SHM_CIO_DFLT", AURA_USBC_SEC_ATCPHY_LANE1_CIO, 0x14000U, 0x01000U, FALSE },
+  { "tunable_USB2PHY_DFLT",        AURA_USBC_SEC_ATCPHY_USB2_DFLT, 0x00000U, 0x04000U, FALSE },
+  { "tunable_USB2PHY_HOST",        AURA_USBC_SEC_ATCPHY_USB2_HOST, 0x00000U, 0x04000U, FALSE },
+  { "tunable_USB2PHY_DEV",         AURA_USBC_SEC_ATCPHY_USB2_DEV,  0x00000U, 0x04000U, FALSE },
+};
+
+STATIC CONST TUNABLE_SPEC  mDrdTunables[] = {
+  { "tunable_DRD_USB31_GBL_DEFAULT", AURA_USBC_SEC_DWC3_GBL_DFLT,    0x00000U, 0x00600U, FALSE },
+  { "tunable_DRD_USB31_GBL_HOST",    AURA_USBC_SEC_DWC3_GBL_HOST,    0x00000U, 0x00600U, FALSE },
+  { "tunable_LINK_REGS_DEFAULT",     AURA_USBC_SEC_DWC3_LINK_DFLT,   0x00000U, 0x00800U, FALSE },
+  { "tunable_DRD_USB31_DBG_DEFAULT", AURA_USBC_SEC_DWC3_DBG_DFLT,    0x00000U, 0x00800U, FALSE },
+  { "tunable_PIPE_HANDLER_DEFAULT",  AURA_USBC_SEC_DWC3_PIPEHANDLER, 0x00000U, 0x04000U, FALSE },
+  { "tunable_DRD_USB31_CFG_HOST",    AURA_USBC_SEC_DWC3_CFG_HOST,    0x00000U, 0x04000U, FALSE },
+};
+
+/* ACIO v2 (T8142 / J813) tunables matching Aura src/kboot.c usb4_rc_tunables & usb4_v2_nhi_tunables. */
+STATIC CONST TUNABLE_SPEC  mAcioV2Tunables[] = {
+  { "top_tunables",                   AURA_USBC_SEC_ACIO_RC,           0x00000U, 0x04000U, TRUE },
+  { "hbw_fabric_tunables",            AURA_USBC_SEC_ACIO_RC,           0x04000U, 0x04000U, TRUE },
+  { "lbw_fabric_tunables",            AURA_USBC_SEC_ACIO_RC,           0x08000U, 0x04000U, TRUE },
+  { "hi_up_tx_desc_fabric_tunables",  AURA_USBC_SEC_ACIO_NHI,          0xE8000U, 0x04000U, TRUE },
+  { "hi_up_tx_data_fabric_tunables",  AURA_USBC_SEC_ACIO_NHI,          0xEC000U, 0x04000U, TRUE },
+  { "hi_up_rx_desc_fabric_tunables",  AURA_USBC_SEC_ACIO_NHI,          0xF0000U, 0x04000U, TRUE },
+  { "hi_up_wr_fabric_tunables",       AURA_USBC_SEC_ACIO_NHI,          0xF4000U, 0x04000U, TRUE },
+  { "hi_up_merge_fabric_tunables",    AURA_USBC_SEC_ACIO_NHI,          0xF8000U, 0x04000U, TRUE },
+  { "hi_dn_merge_fabric_tunables",    AURA_USBC_SEC_ACIO_NHI,          0xFC000U, 0x04000U, TRUE },
+  { "fw_int_ctl_management_tunables", AURA_USBC_SEC_ACIO_NHI,          0x04000U, 0x04000U, TRUE },
+  { "pcie_adapter_regs_tunables",     AURA_USBC_SEC_ACIO_PCIE_ADAPTER, 0x00000U, 0x04000U, TRUE },
+  { "pcie_router_ap_fw",              AURA_USBC_SEC_ACIO_ROUTER_AP_FW, 0x00000U, 0x04000U, TRUE },
+};
+
+/* ACIO v1 (T6031 / J516c) tunables: note TX/RX desc fabric offsets are swapped vs ACIO v2. */
+STATIC CONST TUNABLE_SPEC  mAcioV1Tunables[] = {
+  { "top_tunables",                   AURA_USBC_SEC_ACIO_RC,           0x00000U, 0x04000U, TRUE },
+  { "hbw_fabric_tunables",            AURA_USBC_SEC_ACIO_RC,           0x04000U, 0x04000U, TRUE },
+  { "lbw_fabric_tunables",            AURA_USBC_SEC_ACIO_RC,           0x08000U, 0x04000U, TRUE },
+  { "hi_up_tx_desc_fabric_tunables",  AURA_USBC_SEC_ACIO_NHI,          0xF0000U, 0x04000U, TRUE },
+  { "hi_up_tx_data_fabric_tunables",  AURA_USBC_SEC_ACIO_NHI,          0xEC000U, 0x04000U, TRUE },
+  { "hi_up_rx_desc_fabric_tunables",  AURA_USBC_SEC_ACIO_NHI,          0xE8000U, 0x04000U, TRUE },
+  { "hi_up_wr_fabric_tunables",       AURA_USBC_SEC_ACIO_NHI,          0xF4000U, 0x04000U, TRUE },
+  { "hi_up_merge_fabric_tunables",    AURA_USBC_SEC_ACIO_NHI,          0xF8000U, 0x04000U, TRUE },
+  { "hi_dn_merge_fabric_tunables",    AURA_USBC_SEC_ACIO_NHI,          0xFC000U, 0x04000U, TRUE },
+  { "fw_int_ctl_management_tunables", AURA_USBC_SEC_ACIO_NHI,          0x04000U, 0x04000U, TRUE },
+  { "pcie_adapter_regs_tunables",     AURA_USBC_SEC_ACIO_PCIE_ADAPTER, 0x00000U, 0x04000U, TRUE },
+};
+
+STATIC CONST TUNABLE_SPEC  mApciecV2Tunables[] = {
+  { "atc-apcie-rc-tunables",     AURA_USBC_SEC_APCIEC_RC,        0x00000U, 0x04000U, TRUE },
+  { "atc-apcie-fabric-tunables", AURA_USBC_SEC_APCIEC_FABRIC,    0x00000U, 0x04000U, TRUE },
+  { "atc-apcie-debug-tunables",  AURA_USBC_SEC_APCIEC_DEBUG,     0x00000U, 0x02000U, TRUE },
+  { "apcie-config-tunables",     AURA_USBC_SEC_APCIEC_PORT0_CFG, 0x00000U, 0x04000U, TRUE },
+};
+
+STATIC CONST TUNABLE_SPEC  mApciecV1Tunables[] = {
+  { "atc-apcie-rc-tunables",     AURA_USBC_SEC_APCIEC_RC,        0x00000U, 0x04000U, TRUE },
+  { "atc-apcie-fabric-tunables", AURA_USBC_SEC_APCIEC_FABRIC,    0x00000U, 0x04000U, TRUE },
+  { "atc-apcie-debug-tunables",  AURA_USBC_SEC_APCIEC_DEBUG,     0x00000U, 0x04000U, TRUE },
+  { "apcie-config-tunables",     AURA_USBC_SEC_APCIEC_PORT0_CFG, 0x00000U, 0x08000U, TRUE },
+};
+
+/* Per-port TYPC MMIO windows (relative to AtcPortBase + p * AtcPortStride). */
+STATIC CONST AURA_USB_PORT_WINDOW  mJ813TypecPortWindows[] = {
+  { 0x03000000ULL, 0x58000ULL, FALSE }, /* core + dpxbar + lpdptx */
+  { 0x00000000ULL, 0x08000ULL, TRUE  }, /* axi2af */
+  { 0x00020000ULL, 0x04000ULL, FALSE }, /* lioa */
+  { 0x02A90000ULL, 0x04000ULL, FALSE }, /* usb2phy */
+  { 0x02800000ULL, 0x04000ULL, FALSE }, /* usb2_evt (digital) */
+  { 0x02A84000ULL, 0x04000ULL, FALSE }, /* pipehandler */
+  { 0x02200000ULL, 0x04000ULL, FALSE }, /* drd_cfg */
+};
+
+STATIC CONST AURA_USB_PORT_WINDOW  mJ516cTypecPortWindows[] = {
+  { 0x03000000ULL, 0x58000ULL, FALSE }, /* core + dpxbar + lpdptx */
+  { 0x00000000ULL, 0x08000ULL, TRUE  }, /* axi2af (Port 2 uses Stage-2 alias clear of vGIC GICD) */
+  { 0x02A90000ULL, 0x04000ULL, FALSE }, /* usb2phy */
+  { 0x02800000ULL, 0x04000ULL, FALSE }, /* usb2_evt (digital) */
+  { 0x02A84000ULL, 0x04000ULL, FALSE }, /* pipehandler */
+  { 0x02200000ULL, 0x04000ULL, FALSE }, /* drd_cfg */
+};
+
+/* Per-port USB4 ATC-relative MMIO windows (ECAM appended per port after these). */
+STATIC CONST AURA_USB_MMIO_WINDOW  mJ813Usb4PortWindows[] = {
+  { 0x01F00000ULL, 0x100000ULL }, /* 0: acio NHI (Type 7) */
+  { 0x01AC0000ULL, 0x00C000ULL }, /* 1: acio RC (top + hbw + lbw) */
+  { 0x01E44000ULL, 0x004000ULL }, /* 2: acio pcie_adapter */
+  { 0x01C80000ULL, 0x004000ULL }, /* 3: acio aux / router_ap_fw */
+  { 0x01100000ULL, 0x004000ULL }, /* 4: acio-cpu cpu */
+  { 0x01108000ULL, 0x004000ULL }, /* 5: acio-cpu mbox */
+  { 0x01080000ULL, 0x026000ULL }, /* 6: acio SRAM (__DATA, iova 0x10000000, size 0x26000) */
+  { 0x01A80000ULL, 0x00C000ULL }, /* 7: dart-acio */
+  { 0x04034000ULL, 0x004000ULL }, /* 8: apciec RC */
+  { 0x04020000ULL, 0x008000ULL }, /* 9: apciec port0 */
+  { 0x04038000ULL, 0x004000ULL }, /* 10: apciec fabric */
+  { 0x0402C000ULL, 0x004000ULL }, /* 11: apciec ltssm */
+  { 0x04000000ULL, 0x00C000ULL }, /* 12: dart-apciec */
+};
+
+STATIC CONST AURA_USB_MMIO_WINDOW  mJ516cUsb4PortWindows[] = {
+  { 0x01F00000ULL, 0x100000ULL }, /* 0: acio NHI (ACIO v1) */
+  { 0x01DB0000ULL, 0x030004ULL }, /* 1: acio PDF */
+  { 0x01AC0000ULL, 0x00C000ULL }, /* 2: acio RC (top + hbw + lbw) */
+  { 0x01E44000ULL, 0x004000ULL }, /* 3: acio pcie_adapter */
+  { 0x01100000ULL, 0x004000ULL }, /* 4: acio-cpu cpu */
+  { 0x01108000ULL, 0x004000ULL }, /* 5: acio-cpu mbox */
+  { 0x01080000ULL, 0x026000ULL }, /* 6: acio SRAM (__DATA, iova 0x10000000, size 0x26000) */
+  { 0x01A80000ULL, 0x004000ULL }, /* 7: dart-acio (DART v2.0, 16 KiB) */
+  { 0x20000000ULL, 0x004000ULL }, /* 8: apciec RC */
+  { 0x21000000ULL, 0x008000ULL }, /* 9: apciec port0 */
+  { 0x20004000ULL, 0x004000ULL }, /* 10: apciec fabric */
+  { 0x20200000ULL, 0x004000ULL }, /* 11: apciec debug */
+  { 0x21010000ULL, 0x004000ULL }, /* 12: apciec ltssm */
+  { 0x2100C000ULL, 0x004000ULL }, /* 13: apciec intr2axi */
+  { 0x21008000ULL, 0x004000ULL }, /* 14: dart-apciec (DART v2.0, 16 KiB) */
+};
+
+STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
+  {
+    /* J813 (Mac17,3 / T8142 / M5) */
+    .ChipId               = 0x8142U,
+    .BoardId              = 0x24U,
+    .BoardName            = "J813",
+    .PolicyChosenProp     = NULL,
+    .MaxPorts             = 2U,
+    .MaxSections          = 64U,
+    .TypecOemTableId      = "J813TYPC",
+    .TypecHid             = "AURA8158",
+    .Usb4OemTableId       = "J813USB4",
+    .Usb4Hid              = "AURA8159",
+    .AtcPortBase          = 0x0000000400000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x0000000388280070ULL, 0x00000080ULL }, /* PMGR_NUB_USBC */
+      { 0x00000003807002C8ULL, 0x00000010ULL }, /* PMGR_ATC_COMMON */
+    },
+    .TypecPostHandoffMmio = { 0ULL, 0ULL },
+    .TypecPortWindows     = mJ813TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mJ813TypecPortWindows),
+    .TypecIrqs            = { 591U, 0U },
+    .TypecIrqCount        = 1U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */
+      { 0x00000003807003C8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO */
+      { 0x00000003807004D8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO_SUB */
+    },
+    .Usb4PostHandoffMmio  = { 0ULL, 0ULL },
+    .Usb4PortWindows      = mJ813Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mJ813Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    .Usb4PortIrqs         = {
+      { 991U, 976U, 990U, 989U, 988U, 986U, 987U },
+      { 985U, 975U, 983U, 982U, 981U, 979U, 980U },
+      { 0U },
+      { 0U },
+    },
+    .Apciec0MsiGsivBase   = 950U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV2Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
+    .ApciecTunables       = mApciecV2Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
+    .DartTunableRegSize   = 0x0C000U,
+  },
+  {
+    /* J516c (Mac15,9 / T6031 / M3 Max) */
+    .ChipId               = 0x6031U,
+    .BoardId              = 0x46U,
+    .BoardName            = "J516c",
+    .PolicyChosenProp     = "aura,windows-usb-j516c-v1",
+    .MaxPorts             = 3U,
+    .MaxSections          = 128U,
+    .TypecOemTableId      = "J516TYPC",
+    .TypecHid             = "AURA6038",
+    .Usb4OemTableId       = "J516USB4",
+    .Usb4Hid              = "AURA6039",
+    .AtcPortBase          = 0x0000000700000000ULL,
+    .AtcPortStride        = 0x0000000400000000ULL,
+    /* Stage-2 alias set up by Aura hv.c so Port 2 axi2af avoids vGIC GICD @ 0xF00000000. */
+    .Axi2afAliasPort      = 2U,
+    .Axi2afAliasIpa       = 0x0000000F00100000ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x00000002A1188000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x00000002A0280070ULL, 0x000000F0ULL }, /* PMGR_NUB_USBC */
+      { 0x0000000292800448ULL, 0x00000018ULL }, /* PMGR_ATC_COMMON */
+    },
+    .TypecPostHandoffMmio = { 0x00000002A1198000ULL, 0x00004000ULL }, /* NUB_SPMI_A1 */
+    .TypecPortWindows     = mJ516cTypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mJ516cTypecPortWindows),
+    .TypecIrqs            = { 763U, 765U },
+    .TypecIrqCount        = 2U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000292818000ULL, 0x00004000ULL }, /* CIO_RESET */
+      { 0x00000002928004B0ULL, 0x00000030ULL }, /* PMGR_ATC_CIO */
+      { 0x0000000292800598ULL, 0x00000030ULL }, /* PMGR_ATC_CIO_SUB */
+    },
+    .Usb4PostHandoffMmio  = { 0x00000002A8824000ULL, 0x00004000ULL }, /* AOP_GPIO0 */
+    .Usb4PortWindows      = mJ516cUsb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mJ516cUsb4PortWindows),
+    .EcamBase             = 0x0000000730000000ULL,
+    .EcamStride           = 0x0000000400000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    .Usb4PortIrqs         = {
+      { 862U, 861U, 986U, 987U, 985U, 982U, 981U },
+      { 870U, 869U, 979U, 980U, 977U, 976U, 975U },
+      { 878U, 877U, 973U, 974U, 972U, 971U, 970U },
+      { 0U },
+    },
+    .Apciec0MsiGsivBase   = 0U,
+    .HasLioaTunable       = FALSE,
+    .AcioTunables         = mAcioV1Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV1Tunables),
+    .ApciecTunables       = mApciecV1Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV1Tunables),
+    .DartTunableRegSize   = 0x04000U,
+  },
+};
+
+typedef struct {
+  UINT8                      *Buffer;
+  UINT32                     Capacity;
+  UINT32                     MaxSections;
+  AURA_USBC_HANDOFF_SECTION  Sections[AURA_USB_MAX_SECTIONS_CAP];
+  UINT32                     SectionCount;
+  UINT32                     PayloadCursor;
+} HANDOFF_BUILDER;
+
+STATIC
+UINT32
+ComputeCrc32 (
+  IN CONST UINT8  *Data,
+  IN UINTN        Length
+  )
+{
+  UINT32  Crc = 0xFFFFFFFFU;
+  UINTN   i;
+  UINTN   Bit;
+
+  for (i = 0; i < Length; i++) {
+    Crc ^= (UINT32)Data[i];
+    for (Bit = 0; Bit < 8; Bit++) {
+      if ((Crc & 1U) != 0) {
+        Crc = (Crc >> 1) ^ 0xEDB88320U;
+      } else {
+        Crc >>= 1;
+      }
+    }
+  }
+  return ~Crc;
+}
+
+STATIC
+BOOLEAN
+BuilderInit (
+  OUT HANDOFF_BUILDER  *B,
+  IN  UINT32           MaxSections
+  )
+{
+  VOID  *Pages;
+
+  ZeroMem (B, sizeof (*B));
+  if ((MaxSections == 0) || (MaxSections > AURA_USB_MAX_SECTIONS_CAP)) {
+    return FALSE;
+  }
+  Pages = AllocateReservedPages (EFI_SIZE_TO_PAGES (AURA_USBC_HANDOFF_SIZE));
+  if (Pages == NULL) {
+    return FALSE;
+  }
+  ZeroMem (Pages, AURA_USBC_HANDOFF_SIZE);
+  B->Buffer        = (UINT8 *)Pages;
+  B->Capacity      = AURA_USBC_HANDOFF_SIZE;
+  B->MaxSections   = MaxSections;
+  B->PayloadCursor = sizeof (AURA_USBC_HANDOFF_HEADER) +
+                     MaxSections * sizeof (AURA_USBC_HANDOFF_SECTION);
+  B->PayloadCursor = (B->PayloadCursor + 15U) & ~15U;
+  return TRUE;
+}
+
+STATIC
+AURA_USBC_HANDOFF_SECTION *
+BuilderFindOrOpenSection (
+  IN OUT HANDOFF_BUILDER  *B,
+  IN     UINT16           SectionId,
+  IN     UINT16           PortIndex,
+  IN     UINT16           Flags
+  )
+{
+  if ((B->SectionCount > 0) &&
+      (B->Sections[B->SectionCount - 1].SectionId == SectionId) &&
+      (B->Sections[B->SectionCount - 1].PortIndex == PortIndex) &&
+      (B->Sections[B->SectionCount - 1].Flags == Flags) &&
+      (B->Sections[B->SectionCount - 1].DataOffset +
+       B->Sections[B->SectionCount - 1].DataSize == B->PayloadCursor))
+  {
+    return &B->Sections[B->SectionCount - 1];
+  }
+
+  if (B->SectionCount >= B->MaxSections) {
+    return NULL;
+  }
+
+  B->PayloadCursor = (B->PayloadCursor + 3U) & ~3U;
+  AURA_USBC_HANDOFF_SECTION  *Sec = &B->Sections[B->SectionCount++];
+  Sec->SectionId  = SectionId;
+  Sec->PortIndex  = PortIndex;
+  Sec->Flags      = Flags;
+  Sec->Reserved   = 0;
+  Sec->DataOffset = B->PayloadCursor;
+  Sec->DataSize   = 0;
+  return Sec;
+}
+
+STATIC
+VOID
+BuilderAppendTriple (
+  IN OUT HANDOFF_BUILDER  *B,
+  IN     UINT16           SectionId,
+  IN     UINT16           PortIndex,
+  IN     UINT32           Offset,
+  IN     UINT32           Mask,
+  IN     UINT32           Value
+  )
+{
+  AURA_USBC_HANDOFF_SECTION  *Sec;
+  AURA_USBC_TUNABLE_TRIPLE   Triple;
+
+  if (B->PayloadCursor + sizeof (Triple) > B->Capacity) {
+    return;
+  }
+  Sec = BuilderFindOrOpenSection (B, SectionId, PortIndex, 0);
+  if (Sec == NULL) {
+    return;
+  }
+  Triple.Offset = Offset;
+  Triple.Mask   = Mask;
+  Triple.Value  = Value;
+  CopyMem (B->Buffer + B->PayloadCursor, &Triple, sizeof (Triple));
+  B->PayloadCursor += sizeof (Triple);
+  Sec->DataSize    += sizeof (Triple);
+}
+
+STATIC
+VOID
+BuilderAppendRaw (
+  IN OUT HANDOFF_BUILDER  *B,
+  IN     UINT16           SectionId,
+  IN     UINT16           PortIndex,
+  IN     CONST VOID       *Data,
+  IN     UINT32           Length
+  )
+{
+  AURA_USBC_HANDOFF_SECTION  *Sec;
+
+  if ((Data == NULL) || (Length == 0) || (B->PayloadCursor + Length > B->Capacity)) {
+    return;
+  }
+  Sec = BuilderFindOrOpenSection (B, SectionId, PortIndex, AURA_USBC_SEC_FLAG_RAW);
+  if (Sec == NULL) {
+    return;
+  }
+  CopyMem (B->Buffer + B->PayloadCursor, Data, Length);
+  B->PayloadCursor += Length;
+  Sec->DataSize    += Length;
+}
+
+STATIC
+VOID
+BuilderExtractFromNode (
+  IN OUT HANDOFF_BUILDER     *B,
+  IN     dt_node_t           *Node,
+  IN     UINT16              PortIndex,
+  IN     CONST TUNABLE_SPEC  *Specs,
+  IN     UINTN               SpecCount
+  )
+{
+  UINTN  i;
+
+  if (Node == NULL) {
+    return;
+  }
+
+  for (i = 0; i < SpecCount; i++) {
+    CONST TUNABLE_SPEC  *S = &Specs[i];
+    size_t              Len = 0;
+    CONST VOID          *Raw = dt_node_prop (Node, S->AdtName, &Len);
+
+    if ((Raw == NULL) && (AsciiStrCmp (S->AdtName, "tunable_ATC0AXI2AF") == 0)) {
+      Raw = dt_node_prop (Node, "tunable_ATCAXI2AF", &Len);
+    }
+    if ((Raw == NULL) || (Len == 0)) {
+      continue;
+    }
+
+    if (!S->LocalFormat) {
+      UINTN  Count = Len / sizeof (ADT_COMPACT_TUNABLE);
+      UINTN  j;
+      for (j = 0; j < Count; j++) {
+        ADT_COMPACT_TUNABLE  T;
+        UINT32               Off;
+        UINT32               Width;
+        CopyMem (&T, (CONST UINT8 *)Raw + j * sizeof (T), sizeof (T));
+        Off   = T.Location & 0x00FFFFFFU;
+        Width = T.Location >> 24;
+        if ((Width != 32U) || ((Off & 3U) != 0) || (Off + 4U > S->RegSize)) {
+          continue;
+        }
+        BuilderAppendTriple (B, S->SectionId, PortIndex, S->RegOffset + Off, T.Mask, T.Value);
+      }
+    } else {
+      UINTN  Count = Len / sizeof (ADT_LOCAL_TUNABLE);
+      UINTN  j;
+      for (j = 0; j < Count; j++) {
+        ADT_LOCAL_TUNABLE  T;
+        CopyMem (&T, (CONST UINT8 *)Raw + j * sizeof (T), sizeof (T));
+        if ((T.SizeBytes == 0) && (T.Offset == 0) && (T.Mask == 0) && (T.Value == 0)) {
+          break;
+        }
+        if ((T.SizeBytes != 4U) || ((T.Offset & 3U) != 0) || (T.Offset + 4U > S->RegSize)) {
+          continue;
+        }
+        BuilderAppendTriple (
+          B, S->SectionId, PortIndex,
+          S->RegOffset + T.Offset, (UINT32)T.Mask, (UINT32)T.Value
+          );
+      }
+    }
+  }
+}
+
+STATIC
+VOID
+BuilderFinalize (
+  IN OUT HANDOFF_BUILDER            *B,
+  IN     CONST AURA_USB_BOARD_DESC  *Board,
+  IN     UINT32                     GuestPortMask
+  )
+{
+  AURA_USBC_HANDOFF_HEADER  Hdr;
+
+  ZeroMem (&Hdr, sizeof (Hdr));
+  Hdr.Magic         = AURA_USBC_HANDOFF_MAGIC;
+  Hdr.Version       = AURA_USBC_HANDOFF_VERSION;
+  Hdr.TotalSize     = B->Capacity;
+  Hdr.UsedBytes     = B->PayloadCursor;
+  Hdr.ChipId        = Board->ChipId;
+  Hdr.BoardId       = Board->BoardId;
+  Hdr.GuestPortMask = GuestPortMask;
+  Hdr.SectionCount  = B->SectionCount;
+  Hdr.Crc32         = 0;
+
+  CopyMem (B->Buffer, &Hdr, sizeof (Hdr));
+  CopyMem (
+    B->Buffer + sizeof (Hdr),
+    B->Sections,
+    B->SectionCount * sizeof (AURA_USBC_HANDOFF_SECTION)
+    );
+
+  Hdr.Crc32 = ComputeCrc32 (B->Buffer, B->PayloadCursor);
+  CopyMem (B->Buffer, &Hdr, sizeof (Hdr));
+  WriteBackInvalidateDataCacheRange (B->Buffer, B->Capacity);
+}
+
+STATIC
+EFI_STATUS
+AddMmioRes (
+  IN AML_OBJECT_NODE_HANDLE  CrsNode,
+  IN UINT64                  Base,
+  IN UINT64                  Length,
+  IN BOOLEAN                 Cacheable
+  )
+{
+  return AmlCodeGenRdQWordMemory (
+           TRUE,
+           TRUE,
+           TRUE,
+           TRUE,
+           Cacheable ? AmlMemoryCacheable : AmlMemoryNonCacheable,
+           TRUE,
+           0,
+           Base,
+           Base + Length - 1ULL,
+           0,
+           Length,
+           0,
+           NULL,
+           AmlAddressRangeMemory,
+           TRUE,
+           CrsNode,
+           NULL
+           );
+}
+
+STATIC
+EFI_STATUS
+AddIrqRes (
+  IN AML_OBJECT_NODE_HANDLE  CrsNode,
+  IN UINT32                  Gsiv
+  )
+{
+  UINT32  Vec = Gsiv;
+
+  return AmlCodeGenRdInterrupt (TRUE, FALSE, FALSE, FALSE, &Vec, 1, CrsNode, NULL);
+}
+
+STATIC
+UINT32
+ReadHpmUsid (
+  IN UINT32  PortIndex
+  )
+{
+  CHAR8        Path[40];
+  size_t       Len = 0;
+  CONST UINT8  *Reg;
+
+  AsciiSPrint (Path, sizeof (Path), "/arm-io/nub-spmi-a0/hpm%u", PortIndex);
+  Reg = dt_get_prop (Path, "reg", &Len);
+  if ((Reg != NULL) && (Len >= 1)) {
+    return (UINT32)Reg[0];
+  }
+  AsciiSPrint (Path, sizeof (Path), "/arm-io/nub-spmi-a1/hpm%u", PortIndex);
+  Reg = dt_get_prop (Path, "reg", &Len);
+  if ((Reg != NULL) && (Len >= 1)) {
+    return (UINT32)Reg[0];
+  }
+  return 0xFFU;
+}
+
+STATIC
+EFI_STATUS
+InstallTypecSsdt (
+  IN EFI_ACPI_TABLE_PROTOCOL    *AcpiTable,
+  IN CONST AURA_USB_BOARD_DESC  *Board,
+  IN UINT32                     GuestPortMask,
+  IN UINT64                     HandoffBase
+  )
+{
+  AML_ROOT_NODE_HANDLE         Root = NULL;
+  AML_OBJECT_NODE_HANDLE       Scope = NULL;
+  AML_OBJECT_NODE_HANDLE       Dev = NULL;
+  AML_OBJECT_NODE_HANDLE       Crs = NULL;
+  AML_OBJECT_NODE_HANDLE       Dsd = NULL;
+  AML_OBJECT_NODE_HANDLE       DsdPkg = NULL;
+  EFI_ACPI_DESCRIPTION_HEADER  *Table = NULL;
+  UINTN                        TableHandle = 0;
+  EFI_STATUS                   Status;
+  UINT32                       p;
+  UINTN                        i;
+
+  Status = AmlCodeGenDefinitionBlock ("SSDT", "AURORA", Board->TypecOemTableId, 1, &Root);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenScope ("\\_SB_", Root, &Scope);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenDevice ("TYPC", Scope, &Dev);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameString ("_HID", Board->TypecHid, Dev, NULL);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameInteger ("_UID", 0, Dev, NULL);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameInteger ("_CCA", 1, Dev, NULL);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameInteger ("_STA", 0x0F, Dev, NULL);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameResourceTemplate ("_CRS", Dev, &Crs);
+  if (EFI_ERROR (Status)) { goto Done; }
+
+  /* Fixed shared resources: [0..2] pre-handoff, [3] handoff, optional [4] post-handoff. */
+  for (i = 0; i < ARRAY_SIZE (Board->TypecPreHandoffMmio); i++) {
+    Status = AddMmioRes (Crs, Board->TypecPreHandoffMmio[i].Base, Board->TypecPreHandoffMmio[i].Size, FALSE);
+    if (EFI_ERROR (Status)) { goto Done; }
+  }
+  Status = AddMmioRes (Crs, HandoffBase, AURA_USBC_HANDOFF_SIZE, TRUE);
+  if (EFI_ERROR (Status)) { goto Done; }
+  if (Board->TypecPostHandoffMmio.Size != 0) {
+    Status = AddMmioRes (Crs, Board->TypecPostHandoffMmio.Base, Board->TypecPostHandoffMmio.Size, FALSE);
+    if (EFI_ERROR (Status)) { goto Done; }
+  }
+
+  /* Per-guest-port resources, in bitmask order. */
+  for (p = 0; p < Board->MaxPorts; p++) {
+    UINT64  PortBase = Board->AtcPortBase + (UINT64)p * Board->AtcPortStride;
+    if ((GuestPortMask & (1U << p)) == 0) {
+      continue;
+    }
+    for (i = 0; i < Board->TypecPortWindowCount; i++) {
+      UINT64  WinBase = PortBase + Board->TypecPortWindows[i].Offset;
+      if (Board->TypecPortWindows[i].IsAxi2af &&
+          (p == Board->Axi2afAliasPort) &&
+          (Board->Axi2afAliasIpa != 0))
+      {
+        WinBase = Board->Axi2afAliasIpa;
+      }
+      Status = AddMmioRes (Crs, WinBase, Board->TypecPortWindows[i].Size, FALSE);
+      if (EFI_ERROR (Status)) { goto Done; }
+    }
+  }
+
+  for (i = 0; i < Board->TypecIrqCount; i++) {
+    Status = AddIrqRes (Crs, Board->TypecIrqs[i]);
+    if (EFI_ERROR (Status)) { goto Done; }
+  }
+
+  Status = AmlCodeGenNamePackage ("_DSD", Dev, &Dsd);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlAddDeviceDataDescriptorPackage (&mDsdPropertiesGuid, Dsd, &DsdPkg);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlAddNameIntegerPackage ("aura,guest-port-mask", GuestPortMask, DsdPkg);
+  if (EFI_ERROR (Status)) { goto Done; }
+  for (p = 0; p < Board->MaxPorts; p++) {
+    CHAR8  PropName[24];
+    AsciiSPrint (PropName, sizeof (PropName), "aura,hpm%u-usid", p);
+    Status = AmlAddNameIntegerPackage (PropName, ReadHpmUsid (p), DsdPkg);
+    if (EFI_ERROR (Status)) { goto Done; }
+  }
+  Status = AmlAddNameIntegerPackage ("aura,handoff-base", HandoffBase, DsdPkg);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlAddNameIntegerPackage ("aura,handoff-size", AURA_USBC_HANDOFF_SIZE, DsdPkg);
+  if (EFI_ERROR (Status)) { goto Done; }
+
+  Status = AmlSerializeDefinitionBlock (Root, &Table);
+  if (EFI_ERROR (Status)) { goto Done; }
+
+  Status = AcpiTable->InstallAcpiTable (AcpiTable, Table, Table->Length, &TableHandle);
+  if (!EFI_ERROR (Status)) {
+    DEBUG ((
+      DEBUG_INIT | DEBUG_INFO,
+      "Aura USB-C ACPI (%a): %a (TYPC) published, guest_mask=0x%x, handoff=0x%lx\n",
+      Board->BoardName, Board->TypecHid, GuestPortMask, HandoffBase
+      ));
+  }
+
+Done:
+  if (Table != NULL) { FreePool (Table); }
+  if (Root != NULL) { AmlDeleteTree (Root); }
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+InstallUsb4Ssdt (
+  IN EFI_ACPI_TABLE_PROTOCOL    *AcpiTable,
+  IN CONST AURA_USB_BOARD_DESC  *Board,
+  IN UINT32                     GuestPortMask,
+  IN UINT64                     HandoffBase
+  )
+{
+  AML_ROOT_NODE_HANDLE         Root = NULL;
+  AML_OBJECT_NODE_HANDLE       Scope = NULL;
+  AML_OBJECT_NODE_HANDLE       Dev = NULL;
+  AML_OBJECT_NODE_HANDLE       Crs = NULL;
+  AML_OBJECT_NODE_HANDLE       Dsd = NULL;
+  AML_OBJECT_NODE_HANDLE       DsdPkg = NULL;
+  EFI_ACPI_DESCRIPTION_HEADER  *Table = NULL;
+  UINTN                        TableHandle = 0;
+  EFI_STATUS                   Status;
+  UINT32                       p;
+  UINTN                        i;
+
+  Status = AmlCodeGenDefinitionBlock ("SSDT", "AURORA", Board->Usb4OemTableId, 1, &Root);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenScope ("\\_SB_", Root, &Scope);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenDevice ("USB4", Scope, &Dev);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameString ("_HID", Board->Usb4Hid, Dev, NULL);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameInteger ("_UID", 0, Dev, NULL);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameInteger ("_CCA", 1, Dev, NULL);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameInteger ("_STA", 0x0F, Dev, NULL);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlCodeGenNameResourceTemplate ("_CRS", Dev, &Crs);
+  if (EFI_ERROR (Status)) { goto Done; }
+
+  /* Fixed shared resources: [0..2] pre-handoff, [3] handoff, optional [4] post-handoff. */
+  for (i = 0; i < ARRAY_SIZE (Board->Usb4PreHandoffMmio); i++) {
+    Status = AddMmioRes (Crs, Board->Usb4PreHandoffMmio[i].Base, Board->Usb4PreHandoffMmio[i].Size, FALSE);
+    if (EFI_ERROR (Status)) { goto Done; }
+  }
+  Status = AddMmioRes (Crs, HandoffBase, AURA_USBC_HANDOFF_SIZE, TRUE);
+  if (EFI_ERROR (Status)) { goto Done; }
+  if (Board->Usb4PostHandoffMmio.Size != 0) {
+    Status = AddMmioRes (Crs, Board->Usb4PostHandoffMmio.Base, Board->Usb4PostHandoffMmio.Size, FALSE);
+    if (EFI_ERROR (Status)) { goto Done; }
+  }
+
+  /* Per-guest-port resources, in bitmask order (ATC windows + ECAM). */
+  for (p = 0; p < Board->MaxPorts; p++) {
+    UINT64  PortBase = Board->AtcPortBase + (UINT64)p * Board->AtcPortStride;
+    if ((GuestPortMask & (1U << p)) == 0) {
+      continue;
+    }
+    for (i = 0; i < Board->Usb4PortWindowCount; i++) {
+      Status = AddMmioRes (
+                 Crs,
+                 PortBase + Board->Usb4PortWindows[i].Base,
+                 Board->Usb4PortWindows[i].Size,
+                 FALSE
+                 );
+      if (EFI_ERROR (Status)) { goto Done; }
+    }
+    Status = AddMmioRes (
+               Crs,
+               Board->EcamBase + (UINT64)p * Board->EcamStride,
+               Board->EcamMapSize,
+               FALSE
+               );
+    if (EFI_ERROR (Status)) { goto Done; }
+  }
+
+  for (p = 0; p < Board->MaxPorts; p++) {
+    if ((GuestPortMask & (1U << p)) == 0) {
+      continue;
+    }
+    for (i = 0; i < AURA_USB_USB4_IRQS_PER_PORT; i++) {
+      Status = AddIrqRes (Crs, Board->Usb4PortIrqs[p][i]);
+      if (EFI_ERROR (Status)) { goto Done; }
+    }
+  }
+
+  Status = AmlCodeGenNamePackage ("_DSD", Dev, &Dsd);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlAddDeviceDataDescriptorPackage (&mDsdPropertiesGuid, Dsd, &DsdPkg);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlAddNameIntegerPackage ("aura,guest-port-mask", GuestPortMask, DsdPkg);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlAddNameIntegerPackage ("aura,handoff-base", HandoffBase, DsdPkg);
+  if (EFI_ERROR (Status)) { goto Done; }
+  Status = AmlAddNameIntegerPackage ("aura,handoff-size", AURA_USBC_HANDOFF_SIZE, DsdPkg);
+  if (EFI_ERROR (Status)) { goto Done; }
+  if (Board->Apciec0MsiGsivBase != 0) {
+    Status = AmlAddNameIntegerPackage ("aura,apciec0-msi-gsiv-base", Board->Apciec0MsiGsivBase, DsdPkg);
+    if (EFI_ERROR (Status)) { goto Done; }
+  }
+
+  Status = AmlSerializeDefinitionBlock (Root, &Table);
+  if (EFI_ERROR (Status)) { goto Done; }
+
+  Status = AcpiTable->InstallAcpiTable (AcpiTable, Table, Table->Length, &TableHandle);
+  if (!EFI_ERROR (Status)) {
+    DEBUG ((
+      DEBUG_INIT | DEBUG_INFO,
+      "Aura USB4 ACPI (%a): %a (USB4) published, guest_mask=0x%x, handoff=0x%lx\n",
+      Board->BoardName, Board->Usb4Hid, GuestPortMask, HandoffBase
+      ));
+  }
+
+Done:
+  if (Table != NULL) { FreePool (Table); }
+  if (Root != NULL) { AmlDeleteTree (Root); }
+  return Status;
+}
+
+STATIC
+CONST AURA_USB_BOARD_DESC *
+FindUsbBoardDescriptor (
+  IN UINT32  ChipId,
+  IN UINT32  BoardId
+  )
+{
+  UINTN  i;
+
+  for (i = 0; i < ARRAY_SIZE (mUsbBoards); i++) {
+    if ((mUsbBoards[i].ChipId == ChipId) && (mUsbBoards[i].BoardId == BoardId)) {
+      return &mUsbBoards[i];
+    }
+  }
+  return NULL;
+}
+
+EFI_STATUS
+AuraInstallUsbTables (
+  IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable
+  )
+{
+  CONST VOID                 *Prop;
+  size_t                     Len = 0;
+  UINT32                     ChipId = 0;
+  UINT32                     BoardId = 0;
+  CONST AURA_USB_BOARD_DESC  *Board;
+  UINT32                     GuestMask = 0;
+  UINT32                     p;
+  HANDOFF_BUILDER            TypecBuilder;
+  HANDOFF_BUILDER            Usb4Builder;
+  EFI_STATUS                 Status;
+
+  if (AcpiTable == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  Prop = dt_get_prop ("/chosen", "chip-id", &Len);
+  if ((Prop == NULL) || (Len != sizeof (ChipId))) { return EFI_NOT_FOUND; }
+  CopyMem (&ChipId, Prop, sizeof (ChipId));
+  Prop = dt_get_prop ("/chosen", "board-id", &Len);
+  if ((Prop == NULL) || (Len != sizeof (BoardId))) { return EFI_NOT_FOUND; }
+  CopyMem (&BoardId, Prop, sizeof (BoardId));
+
+  Board = FindUsbBoardDescriptor (ChipId, BoardId);
+  if (Board == NULL) {
+    return EFI_NOT_FOUND;
+  }
+
+  /* Optional board opt-in policy marker from Aura. */
+  if (Board->PolicyChosenProp != NULL) {
+    UINT32  UsbPolicy = 0;
+    Prop = dt_get_prop ("/chosen", Board->PolicyChosenProp, &Len);
+    if ((Prop == NULL) || (Len != sizeof (UsbPolicy))) {
+      return EFI_NOT_FOUND;
+    }
+    CopyMem (&UsbPolicy, Prop, sizeof (UsbPolicy));
+    if (UsbPolicy != 1U) {
+      return EFI_NOT_FOUND;
+    }
+  }
+
+  /* Respect explicit USB-disabled policy. */
+  Prop = dt_get_prop ("/chosen", "aura,windows-usb-disabled", &Len);
+  if (Prop != NULL) {
+    UINT32  Disabled = 0;
+    if (Len == sizeof (Disabled)) {
+      CopyMem (&Disabled, Prop, sizeof (Disabled));
+      if (Disabled != 0) {
+        return EFI_NOT_FOUND;
+      }
+    }
+  }
+
+  for (p = 0; p < Board->MaxPorts; p++) {
+    CHAR8  DrdName[16];
+    CHAR8  PhyName[16];
+    AsciiSPrint (DrdName, sizeof (DrdName), "usb-drd%u", p);
+    AsciiSPrint (PhyName, sizeof (PhyName), "atc-phy%u", p);
+    if ((dt_get (DrdName) != NULL) && (dt_get (PhyName) != NULL)) {
+      GuestMask |= (1U << p);
+    }
+  }
+
+  if (GuestMask == 0) {
+    DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura USB-C/USB4 ACPI (%a): no guest USB-C ports in ADT; skipping\n", Board->BoardName));
+    return EFI_NOT_FOUND;
+  }
+
+  if (!BuilderInit (&TypecBuilder, Board->MaxSections) || !BuilderInit (&Usb4Builder, Board->MaxSections)) {
+    DEBUG ((DEBUG_ERROR, "Aura USB-C/USB4 ACPI (%a): failed to allocate reserved handoff tables\n", Board->BoardName));
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  for (p = 0; p < Board->MaxPorts; p++) {
+    CHAR8      NodeName[32];
+    dt_node_t  *Node;
+
+    if ((GuestMask & (1U << p)) == 0) {
+      continue;
+    }
+
+    /* 1. Extract live ADT ATCPHY tunables + CIO lane RX quirk. */
+    AsciiSPrint (NodeName, sizeof (NodeName), "atc-phy%u", p);
+    Node = dt_get (NodeName);
+    BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mAtcPhyTunables, ARRAY_SIZE (mAtcPhyTunables));
+    if (Board->HasLioaTunable) {
+      BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, &mAtcPhyLioaTunable, 1);
+    }
+    BuilderAppendTriple (
+      &TypecBuilder, AURA_USBC_SEC_ATCPHY_LANE0_CIO, (UINT16)p,
+      0x09000U + AUSPMA_RX_TOP_PMAFSM_RX_CTRL,
+      AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
+      );
+    BuilderAppendTriple (
+      &TypecBuilder, AURA_USBC_SEC_ATCPHY_LANE1_CIO, (UINT16)p,
+      0x10000U + AUSPMA_RX_TOP_PMAFSM_RX_CTRL,
+      AUSPMA_RX_TOP_PMAFSM_RX_CTRL_EQ_CDRLOCK_ON_START, 0U
+      );
+
+    /* 2. Extract live ADT usb-drd tunables. */
+    AsciiSPrint (NodeName, sizeof (NodeName), "usb-drd%u", p);
+    Node = dt_get (NodeName);
+    BuilderExtractFromNode (&TypecBuilder, Node, (UINT16)p, mDrdTunables, ARRAY_SIZE (mDrdTunables));
+
+    /* 3. Extract live ADT acio + DROM + dart-acio + apciec + dart-apciec tunables. */
+    AsciiSPrint (NodeName, sizeof (NodeName), "acio%u", p);
+    Node = dt_get (NodeName);
+    if (Node != NULL) {
+      CONST VOID  *Drom;
+      size_t      DromLen = 0;
+      BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, Board->AcioTunables, Board->AcioTunableCount);
+      Drom = dt_node_prop (Node, "thunderbolt-drom", &DromLen);
+      if ((Drom != NULL) && (DromLen > 0) && (DromLen <= 1024)) {
+        BuilderAppendRaw (&Usb4Builder, AURA_USBC_SEC_ACIO_DROM, (UINT16)p, Drom, (UINT32)DromLen);
+      }
+    }
+
+    AsciiSPrint (NodeName, sizeof (NodeName), "dart-acio%u", p);
+    Node = dt_get (NodeName);
+    if (Node != NULL) {
+      TUNABLE_SPEC  DartSpec = {
+        "dart-tunables-instance-0", AURA_USBC_SEC_DART_ACIO, 0x00000U, Board->DartTunableRegSize, TRUE
+      };
+      BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, &DartSpec, 1);
+    }
+
+    AsciiSPrint (NodeName, sizeof (NodeName), "apciec%u", p);
+    Node = dt_get (NodeName);
+    BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, Board->ApciecTunables, Board->ApciecTunableCount);
+
+    AsciiSPrint (NodeName, sizeof (NodeName), "dart-apciec%u", p);
+    Node = dt_get (NodeName);
+    if (Node != NULL) {
+      TUNABLE_SPEC  DartSpec = {
+        "dart-tunables-instance-0", AURA_USBC_SEC_DART_APCIEC, 0x00000U, Board->DartTunableRegSize, TRUE
+      };
+      BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, &DartSpec, 1);
+    }
+  }
+
+  BuilderFinalize (&TypecBuilder, Board, GuestMask);
+  BuilderFinalize (&Usb4Builder, Board, GuestMask);
+
+  DEBUG ((
+    DEBUG_INIT | DEBUG_INFO,
+    "Aura USB-C/USB4 handoff built (%a): TYPC=%u sections (%u B), USB4=%u sections (%u B)\n",
+    Board->BoardName,
+    TypecBuilder.SectionCount, TypecBuilder.PayloadCursor,
+    Usb4Builder.SectionCount, Usb4Builder.PayloadCursor
+    ));
+
+  Status = InstallTypecSsdt (AcpiTable, Board, GuestMask, (UINT64)(UINTN)TypecBuilder.Buffer);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "Aura USB-C ACPI (%a): TYPC SSDT install failed: %r\n", Board->BoardName, Status));
+  }
+
+  Status = InstallUsb4Ssdt (AcpiTable, Board, GuestMask, (UINT64)(UINTN)Usb4Builder.Buffer);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "Aura USB4 ACPI (%a): USB4 SSDT install failed: %r\n", Board->BoardName, Status));
+  }
+
+  return EFI_SUCCESS;
+}

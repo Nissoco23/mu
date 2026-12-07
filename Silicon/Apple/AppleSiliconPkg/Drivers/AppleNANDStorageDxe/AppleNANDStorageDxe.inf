@@ -73,6 +73,7 @@
 [Guids]
   gEfiEventExitBootServicesGuid
   gEfiEventReadyToBootGuid
+  gEfiPartTypeSystemPartGuid
   gAppleSiliconPkgFdInfoHobGuid
 
 [Pcd]

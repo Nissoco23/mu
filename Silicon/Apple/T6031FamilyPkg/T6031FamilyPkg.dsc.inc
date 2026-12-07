@@ -38,7 +38,7 @@
   #
   gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|19
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|17
-  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20
+  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|26
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|3
 
@@ -55,6 +55,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAdtPointer|0x10220004000
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T6031"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M3 Max"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosECoreMaxFreqMhz|2568
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosPCoreMaxFreqMhz|4056
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosBootFreqMhz|3516
 
   #
   # UART0, from the device tree's serial0 alias. Note this moves between
@@ -64,6 +67,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0x391200000
 
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x6031
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10100000000
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
 
   #
@@ -138,7 +142,7 @@
 
 [LibraryClasses.common]
   MemoryInitPeiLib|T6031FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.inf
-  MsPlatformDevicesLib  |T6031FamilyPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
+  MsPlatformDevicesLib  |AppleSiliconPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
 
 [Components.common]
 

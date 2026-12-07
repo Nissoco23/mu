@@ -139,9 +139,12 @@ SMBIOS_TABLE_TYPE0 mBIOSInfoType0 = {
     0xFF, // EmbeddedControllerFirmwareMinorRelease
 };
 
-CHAR8 *mBIOSInfoType0Strings[] = {"Apple Silicon Windows Project Dev", // Vendor String
-                                  "Placeholder Version", // BiosVersion String
-                                  "Placeholder Release Date", // BiosReleaseDate String
+STATIC CHAR8 mBiosVersionString[32]     = "Aurora Mu 1.0";
+STATIC CHAR8 mBiosReleaseDateString[16] = "01/01/2026";
+
+CHAR8 *mBIOSInfoType0Strings[] = {"Aurora Silicon",       // Vendor String
+                                  mBiosVersionString,     // BiosVersion String
+                                  mBiosReleaseDateString, // BiosReleaseDate String
                                   NULL};
 
 /***********************************************************************
@@ -346,23 +349,54 @@ STATIC CHAR8 mProcessorPartNumberString[8];
 typedef struct {
   UINT32       ChipId;
   CONST CHAR8  *Name;
-} APPLE_CHIP_NAME_MAP;
+  UINT32       L1IKb;          // 0 = keep default static SMBIOS Type 7
+  UINT32       L1DKb;
+  UINT32       L2Kb;
+  UINT32       L3Kb;
+  UINT8        MemoryType;     // SMBIOS MemoryTypeLpddr4 / MemoryTypeLpddr5
+  UINT16       MemorySpeedMt;  // MT/s
+  CONST CHAR8  *MemoryLabel;   // "LPDDR4X", "LPDDR5", "LPDDR5X"
+  UINT16       DefaultBusBits; // 0 = leave unknown if ADT mcc absent
+} APPLE_SOC_SMBIOS_PROFILE;
 
 //
-// chip-id comes from the ADT /chosen node (same source m1n1 uses in
-// src/main.c). Fall back to PcdSmbiosCpuModel for unknown IDs.
+// Unified per-SoC SMBIOS profile table indexed by ADT /chosen chip-id.
+// Fall back to PcdSmbiosCpuModel / default static tables for unknown IDs.
 //
-STATIC CONST APPLE_CHIP_NAME_MAP mAppleChipNames[] = {
-  { 0x8103, "Apple M1"       },
-  { 0x6000, "Apple M1 Pro"   },
-  { 0x6001, "Apple M1 Max"   },
-  { 0x6002, "Apple M1 Ultra" },
-  { 0x8112, "Apple M2"       },
-  { 0x6020, "Apple M2 Pro"   },
-  { 0x6021, "Apple M2 Max"   },
-  { 0x6022, "Apple M2 Ultra" },
-  { 0x6031, "Apple M3 Max"   },
+STATIC CONST APPLE_SOC_SMBIOS_PROFILE mAppleSocProfiles[] = {
+  { 0x8103, "Apple M1",       0,   0,        0,         0, MemoryTypeLpddr4, 4266, "LPDDR4X",   0 },
+  { 0x6000, "Apple M1 Pro",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6001, "Apple M1 Max",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6002, "Apple M1 Ultra", 0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x8112, "Apple M2",       0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6020, "Apple M2 Pro",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6021, "Apple M2 Max",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6022, "Apple M2 Ultra", 0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x8122, "Apple M3",       0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6030, "Apple M3 Pro",   0,   0,        0,         0, MemoryTypeLpddr5, 6400, "LPDDR5",    0 },
+  { 0x6031, "Apple M3 Max", 192, 128, 16 * 1024, 48 * 1024, MemoryTypeLpddr5, 6400, "LPDDR5",  512 },
+  { 0x6034, "Apple M3 Max", 192, 128, 16 * 1024, 48 * 1024, MemoryTypeLpddr5, 6400, "LPDDR5",  384 },
+  { 0x8132, "Apple M4",     192, 128, 16 * 1024, 16 * 1024, MemoryTypeLpddr5, 7500, "LPDDR5X",   0 },
+  { 0x6040, "Apple M4 Pro", 192, 128, 16 * 1024, 16 * 1024, MemoryTypeLpddr5, 7500, "LPDDR5X",   0 },
+  { 0x6041, "Apple M4 Max", 192, 128, 16 * 1024, 16 * 1024, MemoryTypeLpddr5, 7500, "LPDDR5X",   0 },
+  { 0x8142, "Apple M5",     192, 128, 16 * 1024, 16 * 1024, MemoryTypeLpddr5, 9600, "LPDDR5X", 128 },
 };
+
+STATIC CONST APPLE_SOC_SMBIOS_PROFILE *
+FindAppleSocProfile (
+  IN UINT32  ChipId
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; Index < ARRAY_SIZE (mAppleSocProfiles); Index++) {
+    if (mAppleSocProfiles[Index].ChipId == ChipId) {
+      return &mAppleSocProfiles[Index];
+    }
+  }
+
+  return NULL;
+}
 
 /**
   Read the SoC chip identifier (e.g. 0x6020 for T6020/M2 Pro) from the
@@ -439,160 +473,103 @@ STATIC UINT64 GetInstalledMemoryBytes(VOID)
 /***********************************************************************
         SMBIOS data definition  TYPE7  Cache Information
 ************************************************************************/
+STATIC VOID SetCacheSize(
+    IN OUT SMBIOS_TABLE_TYPE7 *Table,
+    IN     UINT32             SizeKb)
+{
+  if (SizeKb >= 1024 && (SizeKb % 64) == 0) {
+    UINT32 Units64K = SizeKb / 64;
+    Table->MaximumCacheSize.Size            = (UINT16)(Units64K & 0x7FFF);
+    Table->MaximumCacheSize.Granularity64K  = 1;
+    Table->InstalledSize.Size               = (UINT16)(Units64K & 0x7FFF);
+    Table->InstalledSize.Granularity64K     = 1;
+    Table->MaximumCacheSize2.Size           = Units64K;
+    Table->MaximumCacheSize2.Granularity64K = 1;
+    Table->InstalledSize2.Size              = Units64K;
+    Table->InstalledSize2.Granularity64K    = 1;
+  } else {
+    Table->MaximumCacheSize.Size            = (UINT16)(SizeKb & 0x7FFF);
+    Table->MaximumCacheSize.Granularity64K  = 0;
+    Table->InstalledSize.Size               = (UINT16)(SizeKb & 0x7FFF);
+    Table->InstalledSize.Granularity64K     = 0;
+    Table->MaximumCacheSize2.Size           = SizeKb;
+    Table->MaximumCacheSize2.Granularity64K = 0;
+    Table->InstalledSize2.Size              = SizeKb;
+    Table->InstalledSize2.Granularity64K    = 0;
+  }
+}
+
 SMBIOS_TABLE_TYPE7 mCacheInfoType7_L1IC = {
-    {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
-    1,      // SocketDesignation String
-    0x0280, // Cache Configuration
-    0x0140, // Maximum Size 320k
-    0x0140, // Install Size 320k
-    {
-        // Supported SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    {
-        // Current SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    0,                     // Cache Speed unknown
-    CacheErrorParity,      // Error Correction Multi
-    CacheTypeInstruction,      // System Cache Type
-    CacheAssociativity16Way // Associativity
+    .Hdr                 = {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
+    .SocketDesignation   = 1,
+    .CacheConfiguration  = 0x0280, // Level 1, Internal, Enabled, Write-Back
+    .MaximumCacheSize    = {.Size = 320, .Granularity64K = 0},
+    .InstalledSize       = {.Size = 320, .Granularity64K = 0},
+    .SupportedSRAMType   = {.Synchronous = 1},
+    .CurrentSRAMType     = {.Synchronous = 1},
+    .CacheSpeed          = 0,
+    .ErrorCorrectionType = CacheErrorParity,
+    .SystemCacheType     = CacheTypeInstruction,
+    .Associativity       = CacheAssociativity16Way,
+    .MaximumCacheSize2   = {.Size = 320, .Granularity64K = 0},
+    .InstalledSize2      = {.Size = 320, .Granularity64K = 0},
 };
-CHAR8 *mCacheInfoType7_L1IC_Strings[] = {"Combined L1 Instruction Cache", NULL};
+CHAR8 *mCacheInfoType7_L1IC_Strings[] = {"L1 Instruction Cache", NULL};
 
 
-/***********************************************************************
-        SMBIOS data definition  TYPE7  Cache Information
-************************************************************************/
 SMBIOS_TABLE_TYPE7 mCacheInfoType7_L1DC = {
-    {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
-    1,      // SocketDesignation String
-    0x0280, // Cache Configuration
-    0x0c0, // Maximum Size 192k
-    0x0c0, // Install Size 192k
-    {
-        // Supported SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    {
-        // Current SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    0,                     // Cache Speed unknown
-    CacheErrorParity,      // Error Correction Multi
-    CacheTypeData,      // System Cache Type
-    CacheAssociativity16Way // Associativity
+    .Hdr                 = {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
+    .SocketDesignation   = 1,
+    .CacheConfiguration  = 0x0280, // Level 1, Internal, Enabled, Write-Back
+    .MaximumCacheSize    = {.Size = 192, .Granularity64K = 0},
+    .InstalledSize       = {.Size = 192, .Granularity64K = 0},
+    .SupportedSRAMType   = {.Synchronous = 1},
+    .CurrentSRAMType     = {.Synchronous = 1},
+    .CacheSpeed          = 0,
+    .ErrorCorrectionType = CacheErrorParity,
+    .SystemCacheType     = CacheTypeData,
+    .Associativity       = CacheAssociativity16Way,
+    .MaximumCacheSize2   = {.Size = 192, .Granularity64K = 0},
+    .InstalledSize2      = {.Size = 192, .Granularity64K = 0},
 };
-CHAR8 *mCacheInfoType7_L1DC_Strings[] = {"Combined L1 Data Cache", NULL};
+CHAR8 *mCacheInfoType7_L1DC_Strings[] = {"L1 Data Cache", NULL};
 
 
-/***********************************************************************
-        SMBIOS data definition  TYPE7  Cache Information
-************************************************************************/
 SMBIOS_TABLE_TYPE7 mCacheInfoType7_L2C = {
-    {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
-    1,      // SocketDesignation String
-    0x0281, // Cache Configuration
-    0x8100, // Maximum Size 16M, (64k * 256 pages)
-    0x8100, // Install Size 16M
-    {
-        // Supported SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    {
-        // Current SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    0,                     // Cache Speed unknown
-    CacheErrorParity,      // Error Correction Multi
-    CacheTypeUnified,      // System Cache Type
-    CacheAssociativity8Way // Associativity
+    .Hdr                 = {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
+    .SocketDesignation   = 1,
+    .CacheConfiguration  = 0x0281, // Level 2, Internal, Enabled, Write-Back
+    .MaximumCacheSize    = {.Size = 256, .Granularity64K = 1}, // 16 MB
+    .InstalledSize       = {.Size = 256, .Granularity64K = 1}, // 16 MB
+    .SupportedSRAMType   = {.Synchronous = 1},
+    .CurrentSRAMType     = {.Synchronous = 1},
+    .CacheSpeed          = 0,
+    .ErrorCorrectionType = CacheErrorSingleBit,
+    .SystemCacheType     = CacheTypeUnified,
+    .Associativity       = CacheAssociativity16Way,
+    .MaximumCacheSize2   = {.Size = 256, .Granularity64K = 1},
+    .InstalledSize2      = {.Size = 256, .Granularity64K = 1},
 };
-CHAR8 *mCacheInfoType7_L2C_Strings[] = {"Combined L2 Cache", NULL};
+CHAR8 *mCacheInfoType7_L2C_Strings[] = {"L2 Cache", NULL};
 
 
-
-/***********************************************************************
-        SMBIOS data definition  TYPE7  Cache Information
-************************************************************************/
-//NOTE: M1 does not have traditional L3 cache, but the last level system cache is functionally
-//identical
+// Apple Silicon's System Level Cache (SLC) serves as the shared L3 cache.
 SMBIOS_TABLE_TYPE7 mCacheInfoType7_L3C = {
-    {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
-    1,      // SocketDesignation String
-    0x0282, // Cache Configuration
-    0x8080, // Maximum Size 8M
-    0x8080, // Install Size 8M
-    {
-        // Supported SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    {
-        // Current SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    0,                     // Cache Speed unknown
-    CacheErrorParity,      // Error Correction Multi
-    CacheTypeUnified,      // System Cache Type
-    CacheAssociativity8Way // Associativity
+    .Hdr                 = {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
+    .SocketDesignation   = 1,
+    .CacheConfiguration  = 0x0282, // Level 3, Internal, Enabled, Write-Back
+    .MaximumCacheSize    = {.Size = 128, .Granularity64K = 1}, // 8 MB default
+    .InstalledSize       = {.Size = 128, .Granularity64K = 1},
+    .SupportedSRAMType   = {.Synchronous = 1},
+    .CurrentSRAMType     = {.Synchronous = 1},
+    .CacheSpeed          = 0,
+    .ErrorCorrectionType = CacheErrorSingleBit,
+    .SystemCacheType     = CacheTypeUnified,
+    .Associativity       = CacheAssociativity16Way,
+    .MaximumCacheSize2   = {.Size = 128, .Granularity64K = 1},
+    .InstalledSize2      = {.Size = 128, .Granularity64K = 1},
 };
-CHAR8 *mCacheInfoType7_L3CStrings[] = {"L3/System Shared Cache", NULL};
+CHAR8 *mCacheInfoType7_L3CStrings[] = {"L3/System Level Cache", NULL};
 
 /***********************************************************************
         SMBIOS data definition  TYPE16  Physical Memory ArrayInformation
@@ -618,53 +595,36 @@ CHAR8 *mPhyMemArrayInfoType16Strings[] = {NULL};
         SMBIOS data definition  TYPE17  Memory Device Information
 ************************************************************************/
 SMBIOS_TABLE_TYPE17 mMemDevInfoType17 = {
-    {EFI_SMBIOS_TYPE_MEMORY_DEVICE, sizeof(SMBIOS_TABLE_TYPE17), 0},
-    0, // MemoryArrayHandle; // Should match SMBIOS_TABLE_TYPE16.Handle,
-       // initialized at runtime, refer to PhyMemArrayInfoUpdateSmbiosType16()
-    0xFFFE, // MemoryErrorInformationHandle;
-    0xFFFF, // TotalWidth;
-    0xFFFF, // DataWidth;
-    0x2000, // Size; // When bit 15 is 0: Size in MB
-            // When bit 15 is 1: Size in KB, and continues in ExtendedSize
-    MemoryFormFactorRowOfChips, // FormFactor;                     ///< The
-                                // enumeration value from MEMORY_FORM_FACTOR.
-    0xff,                       // DeviceSet;
-    0,                          // DeviceLocator String
-    1,                          // BankLocator String
-    MemoryTypeLpddr4, // MemoryType;                     ///< The enumeration
-                      // value from MEMORY_DEVICE_TYPE.
-    {
-        // TypeDetail;
-        0, // Reserved        :1;
-        0, // Other           :1;
-        1, // Unknown         :1;
-        0, // FastPaged       :1;
-        0, // StaticColumn    :1;
-        0, // PseudoStatic    :1;
-        0, // Rambus          :1;
-        0, // Synchronous     :1;
-        0, // Cmos            :1;
-        0, // Edo             :1;
-        0, // WindowDram      :1;
-        0, // CacheDram       :1;
-        0, // Nonvolatile     :1;
-        0, // Registered      :1;
-        0, // Unbuffered      :1;
-        0, // Reserved1       :1;
-    },
-    4266, // Speed;
-    2,    // Manufacturer String
-    3,    // SerialNumber String
-    4,    // AssetTag String
-    5,    // PartNumber String
-    0,    // Attributes;
-    0,    // ExtendedSize;
-    0,    // ConfiguredMemoryClockSpeed;
+    .Hdr                          = {EFI_SMBIOS_TYPE_MEMORY_DEVICE, sizeof(SMBIOS_TABLE_TYPE17), 0},
+    .MemoryArrayHandle            = 0, // Patched in PhyMemArrayInfoUpdateSmbiosType16()
+    .MemoryErrorInformationHandle = 0xFFFE,
+    .TotalWidth                   = 0xFFFF,
+    .DataWidth                    = 0xFFFF,
+    .Size                         = 0x2000,
+    .FormFactor                   = MemoryFormFactorRowOfChips,
+    .DeviceSet                    = 0,
+    .DeviceLocator                = 1, // "On SoC"
+    .BankLocator                  = 2, // "Bank 0"
+    .MemoryType                   = MemoryTypeLpddr4,
+    .TypeDetail                   = {.Synchronous = 1},
+    .Speed                        = 4266,
+    .Manufacturer                 = 3, // Runtime ADT dram-vendor
+    .SerialNumber                 = 4,
+    .AssetTag                     = 5,
+    .PartNumber                   = 6, // Runtime DRAM config string
+    .Attributes                   = 0,
+    .ExtendedSize                 = 0,
+    .ConfiguredMemoryClockSpeed   = 4266,
+    .MemoryTechnology             = MemoryTechnologyDram,
+    .MemoryOperatingModeCapability = {.Bits = {.VolatileMemory = 1}},
 };
 
-// Manufacturer/part number of the on-package DRAM are not discoverable from
-// firmware; report them as unknown instead of a fabricated part number.
-CHAR8 *mMemDevInfoType17Strings[] = {"On SoC", "Bank 0", "Unknown", "Not Specified", "Not Specified", "Not Specified", NULL};
+STATIC CHAR8 mMemVendorString[32] = "Apple On-Package";
+STATIC CHAR8 mMemPartNumberString[32] = "LPDDR4X-4266";
+
+// 1-based SMBIOS string indices: 1=DeviceLocator, 2=BankLocator, 3=Manufacturer,
+// 4=SerialNumber, 5=AssetTag, 6=PartNumber.
+CHAR8 *mMemDevInfoType17Strings[] = {"On SoC", "Bank 0", mMemVendorString, "Not Specified", "Not Specified", mMemPartNumberString, NULL};
 
 /***********************************************************************
         SMBIOS data definition  TYPE19  Memory Array Mapped Address Information
@@ -919,16 +879,46 @@ AdtOrPcd (
   return (AdtValue[0] != '\0') ? AdtValue : (CHAR8 *)Fallback;
 }
 
+STATIC VOID FormatCompileDateSmbios(OUT CHAR8 *Buffer, IN UINTN BufferSize)
+{
+  STATIC CONST CHAR8 * CONST Months[12] = {
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+  };
+  CONST CHAR8 *CompileDate = __DATE__; // "Mmm DD YYYY"
+  UINTN       Month = 1;
+  UINTN       Day   = 1;
+  UINTN       Index;
+
+  for (Index = 0; Index < 12; Index++) {
+    if (AsciiStrnCmp(CompileDate, Months[Index], 3) == 0) {
+      Month = Index + 1;
+      break;
+    }
+  }
+  Day = (CompileDate[4] == ' ') ? (UINTN)(CompileDate[5] - '0')
+                                : (UINTN)((CompileDate[4] - '0') * 10 + (CompileDate[5] - '0'));
+  AsciiSPrint(Buffer, BufferSize, "%02u/%02u/%.4a", (UINT32)Month, (UINT32)Day, CompileDate + 7);
+}
+
 /***********************************************************************
         SMBIOS data update  TYPE0  BIOS Information
 ************************************************************************/
 VOID BIOSInfoUpdateSmbiosType0(VOID)
 {
-  UINTN VersionBufferLength  = 15;
-  UINTN DateBufferLength     = 11;
+  UINTN      VersionBufferLength = sizeof(mBiosVersionString);
+  UINTN      DateBufferLength    = sizeof(mBiosReleaseDateString);
+  EFI_STATUS Status;
 
-  GetUefiVersionStringAscii(mBIOSInfoType0Strings[1], &VersionBufferLength);
-  GetBuildDateStringAscii(mBIOSInfoType0Strings[2], &VersionBufferLength);
+  Status = GetUefiVersionStringAscii(mBiosVersionString, &VersionBufferLength);
+  if (EFI_ERROR(Status) || (AsciiStrCmp(mBiosVersionString, "000.2000.00.00") == 0)) {
+    AsciiSPrint(mBiosVersionString, sizeof(mBiosVersionString), "Aurora Mu 1.0");
+  }
+
+  Status = GetBuildDateStringAscii(mBiosReleaseDateString, &DateBufferLength);
+  if (EFI_ERROR(Status) || (AsciiStrCmp(mBiosReleaseDateString, "00/00/2000") == 0)) {
+    FormatCompileDateSmbios(mBiosReleaseDateString, sizeof(mBiosReleaseDateString));
+  }
 
   LogSmbiosData(
       (EFI_SMBIOS_TABLE_HEADER *)&mBIOSInfoType0, mBIOSInfoType0Strings, NULL);
@@ -1038,14 +1028,12 @@ VOID ProcessorInfoUpdateSmbiosType4(IN UINTN MaxCpus)
   TotalCoreCount = ECoreCount + PCoreCount;
 
   //
-  // Resolve the marketing chip name from the ADT chip-id.
+  // Resolve the marketing chip name and cache geometry from the unified SoC profile table.
   //
   ChipId = GetAdtChipId();
-  for (Index = 0; Index < ARRAY_SIZE(mAppleChipNames); Index++) {
-    if (mAppleChipNames[Index].ChipId == ChipId) {
-      ChipName = mAppleChipNames[Index].Name;
-      break;
-    }
+  CONST APPLE_SOC_SMBIOS_PROFILE *SocProfile = FindAppleSocProfile(ChipId);
+  if (SocProfile != NULL) {
+    ChipName = SocProfile->Name;
   }
   if (ChipName == NULL) {
     ChipName = (CONST CHAR8 *)PcdGetPtr(PcdSmbiosCpuModel);
@@ -1114,6 +1102,13 @@ VOID ProcessorInfoUpdateSmbiosType4(IN UINTN MaxCpus)
     mProcessorInfoType4.ThreadEnabled     = (UINT16)TotalCoreCount;
   }
 
+  if ((SocProfile != NULL) && (SocProfile->L1IKb != 0)) {
+    SetCacheSize(&mCacheInfoType7_L1IC, SocProfile->L1IKb);
+    SetCacheSize(&mCacheInfoType7_L1DC, SocProfile->L1DKb);
+    SetCacheSize(&mCacheInfoType7_L2C, SocProfile->L2Kb);
+    SetCacheSize(&mCacheInfoType7_L3C, SocProfile->L3Kb);
+  }
+
   DEBUG((DEBUG_INFO,
     "SmbiosInfoDxe: Type4 '%a' cores=%u (%uE+%uP) max=%u MHz boot=%u MHz\n",
     mProcessorVersionString, TotalCoreCount, ECoreCount, PCoreCount,
@@ -1170,9 +1165,10 @@ VOID PhyMemArrayInfoUpdateSmbiosType16(VOID)
       mPhyMemArrayInfoType16Strings, &MemArraySmbiosHande);
 
   //
-  // Update the memory device information
+  // Update the memory device and mapped-address array handles.
   //
   mMemDevInfoType17.MemoryArrayHandle = MemArraySmbiosHande;
+  mMemArrMapInfoType19.MemoryArrayHandle = MemArraySmbiosHande;
 }
 
 /***********************************************************************
@@ -1180,15 +1176,24 @@ VOID PhyMemArrayInfoUpdateSmbiosType16(VOID)
 ************************************************************************/
 VOID MemDevInfoUpdateSmbiosType17(VOID)
 {
-  UINT64 InstalledMegabytes;
-  UINT32 ChipId;
+  UINT64      InstalledBytes;
+  UINT64      InstalledMegabytes;
+  UINT32      ChipId;
+  dt_node_t   *ChosenNode;
+  dt_node_t   *MccNode;
+  CHAR8       DramTypeStr[32];
+  CHAR8       DramVendorStr[32];
+  CONST CHAR8 *TypeLabel;
+  UINT32      *ChannelsProp;
+  UINTN       ChannelsLen;
 
   //
   // Windows' GetPhysicallyInstalledSystemMemory (Task Manager's headline
   // memory figure) sums SMBIOS Type 17 sizes; report the real installed
   // DRAM from boot-args mem_size_actual, not a placeholder.
   //
-  InstalledMegabytes = GetInstalledMemoryBytes() >> 20;
+  InstalledBytes     = GetInstalledMemoryBytes();
+  InstalledMegabytes = InstalledBytes >> 20;
   if (InstalledMegabytes != 0) {
     if (InstalledMegabytes < 0x7FFF) {
       mMemDevInfoType17.Size         = (UINT16)InstalledMegabytes;
@@ -1197,32 +1202,60 @@ VOID MemDevInfoUpdateSmbiosType17(VOID)
       mMemDevInfoType17.Size         = 0x7FFF;
       mMemDevInfoType17.ExtendedSize = (UINT32)InstalledMegabytes;
     }
+    mMemDevInfoType17.VolatileSize = InstalledBytes;
   }
 
-  //
-  // M1 Pro/Max/Ultra, M2, and M2 Pro/Max/Ultra all ship LPDDR5-6400.
-  //
-  ChipId = GetAdtChipId();
-  switch (ChipId) {
-    case 0x6000:
-    case 0x6001:
-    case 0x6002:
-    case 0x8112:
-    case 0x6020:
-    case 0x6021:
-    case 0x6022:
-    case 0x6031:
-      mMemDevInfoType17.MemoryType = MemoryTypeLpddr5;
-      mMemDevInfoType17.Speed      = 6400;
-      break;
-    default:
-      break;
+  TypeLabel = "LPDDR4X";
+  ChipId    = GetAdtChipId();
+  CONST APPLE_SOC_SMBIOS_PROFILE *SocProfile = FindAppleSocProfile(ChipId);
+  if (SocProfile != NULL) {
+    mMemDevInfoType17.MemoryType = SocProfile->MemoryType;
+    mMemDevInfoType17.Speed      = SocProfile->MemorySpeedMt;
+    TypeLabel                    = SocProfile->MemoryLabel;
   }
+
+  // Lift live DRAM type and vendor from ADT /chosen when populated by iBoot.
+  ChosenNode = dt_get("/chosen");
+  if (ChosenNode != NULL) {
+    if (CopyAdtString(ChosenNode, "dram-type", DramTypeStr, sizeof(DramTypeStr))) {
+      if (AsciiStrnCmp(DramTypeStr, "LPDDR5", 6) == 0) {
+        mMemDevInfoType17.MemoryType = MemoryTypeLpddr5;
+      } else if (AsciiStrnCmp(DramTypeStr, "LPDDR4", 6) == 0) {
+        mMemDevInfoType17.MemoryType = MemoryTypeLpddr4;
+      }
+      TypeLabel = DramTypeStr;
+    }
+    if (CopyAdtString(ChosenNode, "dram-vendor", DramVendorStr, sizeof(DramVendorStr))) {
+      AsciiSPrint(mMemVendorString, sizeof(mMemVendorString), "%a", DramVendorStr);
+    }
+  }
+
+  // Lift real bus width from /arm-io/mcc dcs_num_channels (16 bits per LPDDR4/5 channel).
+  MccNode = dt_get("/arm-io/mcc");
+  if (MccNode != NULL) {
+    ChannelsLen  = 0;
+    ChannelsProp = dt_node_prop(MccNode, "dcs_num_channels", &ChannelsLen);
+    if ((ChannelsProp != NULL) && (ChannelsLen >= sizeof(UINT32)) && (*ChannelsProp > 0) && (*ChannelsProp <= 64)) {
+      UINT16 BusWidth = (UINT16)(*ChannelsProp * 16);
+      mMemDevInfoType17.DataWidth  = BusWidth;
+      mMemDevInfoType17.TotalWidth = BusWidth;
+    }
+  }
+  if ((mMemDevInfoType17.DataWidth == 0xFFFF) && (SocProfile != NULL) && (SocProfile->DefaultBusBits != 0)) {
+    mMemDevInfoType17.DataWidth  = SocProfile->DefaultBusBits;
+    mMemDevInfoType17.TotalWidth = SocProfile->DefaultBusBits;
+  }
+
+  mMemDevInfoType17.ConfiguredMemoryClockSpeed = mMemDevInfoType17.Speed;
+  AsciiSPrint(
+    mMemPartNumberString, sizeof(mMemPartNumberString),
+    "%a-%u", TypeLabel, (UINT32)mMemDevInfoType17.Speed);
 
   DEBUG((DEBUG_INFO,
-    "SmbiosInfoDxe: Type17 installed=%lu MB type=%u speed=%u\n",
+    "SmbiosInfoDxe: Type17 installed=%lu MB type=%u speed=%u width=%u vendor='%a' part='%a'\n",
     InstalledMegabytes, mMemDevInfoType17.MemoryType,
-    mMemDevInfoType17.Speed));
+    mMemDevInfoType17.Speed, mMemDevInfoType17.DataWidth,
+    mMemVendorString, mMemPartNumberString));
 
   LogSmbiosData(
       (EFI_SMBIOS_TABLE_HEADER *)&mMemDevInfoType17, mMemDevInfoType17Strings,
@@ -1234,12 +1267,23 @@ VOID MemDevInfoUpdateSmbiosType17(VOID)
 ************************************************************************/
 VOID MemArrMapInfoUpdateSmbiosType19(VOID)
 {
-  mMemArrMapInfoType19.StartingAddress =
-      PcdGet64(PcdSystemMemoryBase) / 1024;
-  mMemArrMapInfoType19.EndingAddress =
-      (PcdGet64(PcdSystemMemorySize) + PcdGet64(PcdSystemMemoryBase) -
-       1) /
-      1024;
+  UINT64 BaseBytes = PcdGet64(PcdSystemMemoryBase);
+  UINT64 SizeBytes = GetInstalledMemoryBytes();
+  UINT64 StartKb   = BaseBytes >> 10;
+  UINT64 EndKb     = (BaseBytes + SizeBytes - 1) >> 10;
+
+  mMemArrMapInfoType19.PartitionWidth = 1;
+  if ((StartKb < 0xFFFFFFFFULL) && (EndKb < 0xFFFFFFFFULL)) {
+    mMemArrMapInfoType19.StartingAddress         = (UINT32)StartKb;
+    mMemArrMapInfoType19.EndingAddress           = (UINT32)EndKb;
+    mMemArrMapInfoType19.ExtendedStartingAddress = 0;
+    mMemArrMapInfoType19.ExtendedEndingAddress   = 0;
+  } else {
+    mMemArrMapInfoType19.StartingAddress         = 0xFFFFFFFF;
+    mMemArrMapInfoType19.EndingAddress           = 0xFFFFFFFF;
+    mMemArrMapInfoType19.ExtendedStartingAddress = BaseBytes;
+    mMemArrMapInfoType19.ExtendedEndingAddress   = BaseBytes + SizeBytes - 1;
+  }
 
   LogSmbiosData(
       (EFI_SMBIOS_TABLE_HEADER *)&mMemArrMapInfoType19,

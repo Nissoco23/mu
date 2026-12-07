@@ -79,6 +79,7 @@ enum {
   CTRL_SET_USB_AUTO,
   CTRL_SET_EXT_USB_BOOT,
   CTRL_SET_ENTER_ONCE,
+  CTRL_SET_VIRTUALIZATION,
 
   // Action Buttons
   CTRL_BTN_BOOT_UP = 200,
@@ -287,6 +288,7 @@ AuroraBiosConfigSetDefaults (
   Cfg->EnterBiosOnce      = 0u;
   Cfg->KbdBacklightLevel  = 3u;  // 75% crisp keyboard glow by default
   Cfg->DirectScanout      = 1u;
+  Cfg->VirtualizationEnable = 1u;
   AuroraBiosConfigFinalize (Cfg);
 }
 
@@ -324,7 +326,8 @@ AuroraBiosConfigValidate (
       Cfg->ConsoleScaleMode < 1u || Cfg->ConsoleScaleMode > 2u ||
       Cfg->MouseSpeed < 1u || Cfg->MouseSpeed > 10u ||
       Cfg->SerialDebugLevel > AURORA_DEBUG_VERBOSE ||
-      Cfg->KbdBacklightLevel > 4u) {
+      Cfg->KbdBacklightLevel > 4u ||
+      Cfg->VirtualizationEnable > 1u) {
     return FALSE;
   }
   return TRUE;
@@ -353,6 +356,7 @@ AuroraBiosCountModified (
   if (A->EnterBiosOnce != B->EnterBiosOnce)           Count++;
   if (A->KbdBacklightLevel != B->KbdBacklightLevel)   Count++;
   if (A->DirectScanout != B->DirectScanout)           Count++;
+  if (A->VirtualizationEnable != B->VirtualizationEnable) Count++;
   if (State->BootOrderDirty)                          Count++;
   return Count;
 }
@@ -452,8 +456,13 @@ AuroraBiosStateInit (
   State->Info.GopWidth  = (UINT32)GopWidth;
   State->Info.GopHeight = (UINT32)GopHeight;
   State->Info.GopBpp    = 32u;
-  BiosStrCpy (State->Info.PlatformName, sizeof (State->Info.PlatformName), "Apple Mac17,3 (J813)");
-  BiosStrCpy (State->Info.SocName, sizeof (State->Info.SocName), "Apple M5 (T8142) 10-Core");
+  BiosStrCpy (State->Info.PlatformName, sizeof (State->Info.PlatformName), "Apple Silicon Mac");
+  BiosStrCpy (State->Info.SocName, sizeof (State->Info.SocName), "Apple Silicon");
+  BiosStrCpy (State->Info.SocShortName, sizeof (State->Info.SocShortName), "Apple Silicon");
+  BiosStrCpy (State->Info.GpuName, sizeof (State->Info.GpuName), "Apple Silicon GPU");
+  BiosStrCpy (State->Info.StorageName, sizeof (State->Info.StorageName), "Apple ANS2");
+  BiosStrCpy (State->Info.InputBusName, sizeof (State->Info.InputBusName), "DockChannel CH1");
+  BiosStrCpy (State->Info.DisplayPanelName, sizeof (State->Info.DisplayPanelName), "DCP Retina");
   BiosStrCpy (State->Info.FirmwareVersion, sizeof (State->Info.FirmwareVersion), "Aurora Mu 2026");
   BiosStrCpy (State->Info.MtpFwSource, sizeof (State->Info.MtpFwSource), "NONE");
 
@@ -553,8 +562,8 @@ AuroraBiosBuildLayout (
       INT32  PdX = W - 324;
       INT32  PdW = 300;
       INT32  PdY = 152;
-      AddCtrl (State, PdX + 10, PdY + 0 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_DIRECT_SCANOUT, 0);
-      AddCtrl (State, PdX + 10, PdY + 1 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_GPU_POOL, 0);
+      AddCtrl (State, PdX + 10, PdY + 0 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_VIRTUALIZATION, 0);
+      AddCtrl (State, PdX + 10, PdY + 1 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_DIRECT_SCANOUT, 0);
       AddCtrl (State, PdX + 10, PdY + 2 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_FAST_BOOT, 0);
       AddCtrl (State, PdX + 10, PdY + 3 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_SPLASH_LOGO, 0);
       AddCtrl (State, PdX + 10, PdY + 4 * 29, PdW - 20, 24, AURORA_CTRL_TOGGLE, CTRL_SET_EXT_USB_BOOT, 0);
@@ -623,6 +632,7 @@ AuroraBiosBuildLayout (
         AddCtrl (State, PaneX + 12, RowY + 4 * RowH, PaneW - 24, 34, AURORA_CTRL_CHOICE, CTRL_SET_SCALE_MODE, 0);
         AddCtrl (State, PaneX + 12, RowY + 5 * RowH, PaneW - 24, 34, AURORA_CTRL_CHOICE, CTRL_SET_MOUSE_SPEED, 0);
         AddCtrl (State, PaneX + 12, RowY + 6 * RowH, PaneW - 24, 34, AURORA_CTRL_TOGGLE, CTRL_SET_SPLASH_LOGO, 0);
+        AddCtrl (State, PaneX + 12, RowY + 7 * RowH, PaneW - 24, 34, AURORA_CTRL_TOGGLE, CTRL_SET_VIRTUALIZATION, 0);
         break;
 
       case AURORA_TAB_SETTINGS:
@@ -874,6 +884,17 @@ ActivateControl (
     case CTRL_SET_ENTER_ONCE:
       State->Config.EnterBiosOnce = (State->Config.EnterBiosOnce == 0u) ? 1u : 0u;
       AuroraBiosSetStatus (State, "One-Shot Enter Setup on next boot toggled", COL_ORANGE_HI);
+      return;
+
+    case CTRL_SET_VIRTUALIZATION:
+      State->Config.VirtualizationEnable = (State->Config.VirtualizationEnable == 0u) ? 1u : 0u;
+      AuroraBiosSetStatus (
+        State,
+        State->Config.VirtualizationEnable
+          ? "CPU Virtualization (EL2 / Hyper-V / WSL2) enabled"
+          : "CPU Virtualization disabled (OS will boot natively at EL1)",
+        COL_ORANGE_HI
+        );
       return;
 
     case CTRL_BTN_BOOT_UP:
@@ -1778,6 +1799,7 @@ GetControlLabel (
     case CTRL_SET_USB_AUTO:       return "USB HID Auto-Scan";
     case CTRL_SET_EXT_USB_BOOT:   return "External USB Boot";
     case CTRL_SET_ENTER_ONCE:     return "One-Shot Setup";
+    case CTRL_SET_VIRTUALIZATION: return "CPU Virtualization";
     default:                      return "";
   }
 }
@@ -1851,6 +1873,9 @@ GetControlValueStr (
     case CTRL_SET_ENTER_ONCE:
       BiosStrCpy (Out, OutSize, C->EnterBiosOnce ? "Armed" : "Off");
       return;
+    case CTRL_SET_VIRTUALIZATION:
+      BiosStrCpy (Out, OutSize, C->VirtualizationEnable ? "Enabled" : "Disabled");
+      return;
     default:
       Out[0] = '\0';
       return;
@@ -1871,6 +1896,7 @@ GetControlToggleBool (
     case CTRL_SET_USB_AUTO:       return State->Config.UsbHidAutoConnect != 0u;
     case CTRL_SET_EXT_USB_BOOT:   return State->Config.ExternalUsbBoot != 0u;
     case CTRL_SET_ENTER_ONCE:     return State->Config.EnterBiosOnce != 0u;
+    case CTRL_SET_VIRTUALIZATION: return State->Config.VirtualizationEnable != 0u;
     default:                      return FALSE;
   }
 }
@@ -1882,15 +1908,15 @@ GetItemHelpText (
 {
   switch (Id) {
     case CTRL_SET_PERF_PROFILE:
-      return "Select Apple M5 power and thermal policy (Balanced, Performance, or Quiet).";
+      return "Select Apple Silicon power and thermal policy (Balanced, Performance, or Quiet).";
     case CTRL_SET_DIRECT_SCANOUT:
       return "Enable zero-copy direct scanout for DWM primary surfaces on DCP display.";
     case CTRL_SET_GPU_POOL:
-      return "Reserve 512 MB contiguous unified memory pool for native AGX G17G WDDM driver.";
+      return "Reserve contiguous unified memory pool for native AGX WDDM driver.";
     case CTRL_SET_KBD_BACKLIGHT:
-      return "Adjust built-in MacBook keyboard white LED backlight live via SoC FPWM0.";
+      return "Adjust built-in MacBook keyboard white LED backlight via FPWM0 when wired.";
     case CTRL_SET_SCALE_MODE:
-      return "Choose 2x HiDPI scaling (crisp on 2560x1664 Retina) or raw 1x framebuffer mode.";
+      return "Choose 2x HiDPI scaling (crisp on Apple Retina panel) or raw 1x framebuffer mode.";
     case CTRL_SET_MOUSE_SPEED:
       return "Adjust Trackpad and USB Mouse pointer speed (Level 1 = slow, Level 10 = fast).";
     case CTRL_SET_FAST_BOOT:
@@ -1909,6 +1935,8 @@ GetItemHelpText (
       return "Allow booting UEFI loaders from external USB storage devices.";
     case CTRL_SET_ENTER_ONCE:
       return "One-shot flag: enter Aurora UEFI Setup automatically on the next restart.";
+    case CTRL_SET_VIRTUALIZATION:
+      return "Expose ARMv8.4 FEAT_NV2 Virtual EL2 for Hyper-V, VBS, and WSL2. Disable to drop to native EL1 for max bare-metal speed.";
     case CTRL_BTN_SAVE_EXIT:
       return "Write modified settings to UEFI NVRAM + ESP:\\EFI\\Aurora\\bios.cfg and boot OS.";
     case CTRL_BTN_DISCARD_EXIT:
@@ -1963,13 +1991,13 @@ RenderEasyMode (
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 3 * Vy, COL_TEXT_PRI, Tmp);
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 4 * Vy, COL_TEXT_MUTED, "GPU:");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 4 * Vy, COL_TEXT_PRI, "Apple G17G C0 (M5)");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,      Ky + 4 * Vy, COL_TEXT_PRI, State->Info.GpuName);
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Ky + 5 * Vy, COL_TEXT_MUTED, "Input:");
       if (State->Info.MtpKbReady && State->Info.MtpTpReady) {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, COL_GREEN, "MTP KB + Trackpad LIVE");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, COL_GREEN, "KB + Trackpad LIVE");
       } else if (State->Info.MtpKbReady) {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, COL_ORANGE_HI, "MTP Keyboard LIVE");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, COL_ORANGE_HI, "Keyboard LIVE");
       } else {
         DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Ky + 5 * Vy, COL_TEXT_SEC, "UEFI ConIn / Pointer");
       }
@@ -1993,22 +2021,28 @@ RenderEasyMode (
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 0 * 24, COL_TEXT_PRI, Tmp);
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 1 * 24, COL_TEXT_MUTED, "GPU_POOL");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24,
-        State->Info.GpuPoolActive ? COL_ORANGE_HI : COL_TEXT_MUTED,
-        State->Info.GpuPoolActive ? "512 MB Reserved" : "Disabled");
+      if (State->Info.GpuPoolActive) {
+        UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u;
+        BiosFmtU32 (Num, sizeof (Num), PoolMb);
+        BiosStrCpy (Tmp, sizeof (Tmp), Num);
+        BiosStrCat (Tmp, sizeof (Tmp), " MB Reserved");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_ORANGE_HI, Tmp);
+      } else {
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_TEXT_MUTED, "Disabled");
+      }
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 2 * 24, COL_TEXT_MUTED, "DISPLAY");
       BiosFmtU32 (Tmp, sizeof (Tmp), State->Info.GopWidth);
       BiosStrCat (Tmp, sizeof (Tmp), "x");
       BiosFmtU32 (Num, sizeof (Num), State->Info.GopHeight);
       BiosStrCat (Tmp, sizeof (Tmp), Num);
-      BiosStrCat (Tmp, sizeof (Tmp), " 32bpp");
+      BiosStrCat (Tmp, sizeof (Tmp), (State->Info.GopBpp == 30u) ? " 30bpp" : " 32bpp");
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 2 * 24, COL_TEXT_PRI, Tmp);
 
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 3 * 24, COL_TEXT_MUTED, "MTP_BUS");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 3 * 24, COL_TEXT_MUTED, "INPUT_BUS");
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 3 * 24,
         State->Info.MtpActive ? COL_GREEN : COL_TEXT_MUTED,
-        State->Info.MtpActive ? "DockChannel CH1" : "Inactive");
+        State->Info.MtpActive ? State->Info.InputBusName : "Inactive");
 
       FillRect (Buf, W, H, Lx + 10, H - 234, Lw - 20, 1, COL_DIVIDER);
     }
@@ -2029,7 +2063,7 @@ RenderEasyMode (
     BiosFmtU32 (Num, sizeof (Num), State->Info.CpuCores > 0u ? State->Info.CpuCores : 10u);
     DrawTextFace (Buf, W, H, &mAuroraFontHero, C1, R1 + 18, COL_WHITE, Num);
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1 + MeasureText (&mAuroraFontHero, Num) + 6, R1 + 32, COL_TEXT_SEC, "ARMv9");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R1 + 52, COL_TEXT_MUTED, "Apple M5 T8142");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R1 + 52, COL_TEXT_MUTED, State->Info.SocShortName);
 
     // Row 1 Col 2: Display Resolution
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R1, COL_TEXT_SEC, "Display");
@@ -2038,7 +2072,7 @@ RenderEasyMode (
     BiosFmtU32 (Num, sizeof (Num), State->Info.GopHeight);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
     DrawTextFace (Buf, W, H, &mAuroraFontHero, C2, R1 + 18, COL_WHITE, Tmp);
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R1 + 52, COL_TEXT_MUTED, "DCP Retina 60Hz");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R1 + 52, COL_TEXT_MUTED, State->Info.DisplayPanelName);
 
     // Row 1 Col 3: Unified RAM
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, C3, R1, COL_TEXT_SEC, "Memory");
@@ -2050,8 +2084,13 @@ RenderEasyMode (
 
     // Row 2 Col 1: GPU Local Pool
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R2, COL_TEXT_SEC, "GPU Local Pool");
-    DrawTextFace (Buf, W, H, &mAuroraFontHero, C1, R2 + 18, COL_WHITE, State->Info.GpuPoolActive ? "512.0" : "0.0");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1 + MeasureText (&mAuroraFontHero, State->Info.GpuPoolActive ? "512.0" : "0.0") + 6, R2 + 32, COL_TEXT_SEC, "MB");
+    {
+      UINT32  PoolMb = State->Info.GpuPoolActive ? ((State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u) : 0u;
+      BiosFmtU32 (Num, sizeof (Num), PoolMb);
+      BiosStrCat (Num, sizeof (Num), ".0");
+      DrawTextFace (Buf, W, H, &mAuroraFontHero, C1, R2 + 18, COL_WHITE, Num);
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1 + MeasureText (&mAuroraFontHero, Num) + 6, R2 + 32, COL_TEXT_SEC, "MB");
+    }
 
     // Row 2 Col 2: Input Rate
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, C2, R2, COL_TEXT_SEC, "Input Poll Rate");
@@ -2120,29 +2159,30 @@ RenderEasyMode (
     DrawGigabyteCard (Buf, W, H, Col2X, MidY, Col2W, MidH, "Peripherals");
     {
       INT32  Py = MidY + 18;
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 0 * 28, COL_TEXT_MUTED, "NVME:");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 0 * 28, COL_TEXT_MUTED, "DISK:");
       BiosFmtU32 (Num, sizeof (Num), (UINT32)State->Info.PrimaryDiskGiB);
-      BiosStrCpy (Tmp, sizeof (Tmp), "Apple ANS2 (");
+      BiosStrCpy (Tmp, sizeof (Tmp), State->Info.StorageName);
+      BiosStrCat (Tmp, sizeof (Tmp), " (");
       BiosStrCat (Tmp, sizeof (Tmp), Num);
       BiosStrCat (Tmp, sizeof (Tmp), " GB)");
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 0 * 28, COL_TEXT_PRI, Tmp);
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 1 * 28, COL_TEXT_MUTED, "GPU:");
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 1 * 28, COL_TEXT_PRI, "AGX G17G C0 Direct");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 1 * 28, COL_TEXT_PRI, State->Info.GpuName);
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 2 * 28, COL_TEXT_MUTED, "KBD:");
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 2 * 28,
         State->Info.MtpKbReady ? COL_GREEN : COL_TEXT_SEC,
-        State->Info.MtpKbReady ? "MTP Built-in LIVE" : "UEFI ConIn");
+        State->Info.MtpKbReady ? "Built-in / I0 LIVE" : "UEFI ConIn");
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 3 * 28, COL_TEXT_MUTED, "TPAD:");
       if (State->Info.MtpTpReady) {
-        BiosStrCpy (Tmp, sizeof (Tmp), "MultiTouch LIVE (");
+        BiosStrCpy (Tmp, sizeof (Tmp), "Trackpad LIVE (");
         BiosStrCat (Tmp, sizeof (Tmp), State->Info.MtpFwSource);
         BiosStrCat (Tmp, sizeof (Tmp), ")");
         DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 3 * 28, COL_GREEN, Tmp);
       } else {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 3 * 28, COL_AMBER, "FW Not Found");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 64, Py + 3 * 28, COL_AMBER, "Inactive");
       }
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col2X + 14, Py + 4 * 28, COL_TEXT_MUTED, "RX:");
@@ -2283,10 +2323,10 @@ RenderAdvancedMode (
     INT32  Vx = SideX + 132;
 
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 0 * 28, COL_TEXT_MUTED, "Platform");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 0 * 28, COL_TEXT_PRI, "Mac17,3 (J813)");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 0 * 28, COL_TEXT_PRI, State->Info.PlatformName);
 
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 1 * 28, COL_TEXT_MUTED, "Processor");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 1 * 28, COL_TEXT_PRI, "Apple M5 10-Core");
+    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 1 * 28, COL_TEXT_PRI, State->Info.SocShortName);
 
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 2 * 28, COL_TEXT_MUTED, "Unified Memory");
     BiosFmtU32 (Num, sizeof (Num), (UINT32)((State->Info.TotalRamMiB + 512ULL) / 1024ULL));
@@ -2295,9 +2335,15 @@ RenderAdvancedMode (
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 2 * 28, COL_TEXT_PRI, Tmp);
 
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 3 * 28, COL_TEXT_MUTED, "GPU Local Pool");
-    DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 3 * 28,
-      State->Info.GpuPoolActive ? COL_ORANGE_HI : COL_TEXT_MUTED,
-      State->Info.GpuPoolActive ? "512 MB Active" : "Off");
+    if (State->Info.GpuPoolActive) {
+      UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u;
+      BiosFmtU32 (Num, sizeof (Num), PoolMb);
+      BiosStrCpy (Tmp, sizeof (Tmp), Num);
+      BiosStrCat (Tmp, sizeof (Tmp), " MB Active");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_ORANGE_HI, Tmp);
+    } else {
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_TEXT_MUTED, "Off");
+    }
 
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 4 * 28, COL_TEXT_MUTED, "MTP Keyboard");
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 4 * 28,
@@ -2307,7 +2353,7 @@ RenderAdvancedMode (
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 5 * 28, COL_TEXT_MUTED, "MTP Trackpad");
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 5 * 28,
       State->Info.MtpTpReady ? COL_GREEN : COL_AMBER,
-      State->Info.MtpTpReady ? "LIVE" : "FW Missing");
+      State->Info.MtpTpReady ? "LIVE" : "Inactive");
 
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 6 * 28, COL_TEXT_MUTED, "Kbd Backlight");
     GetControlValueStr (State, CTRL_SET_KBD_BACKLIGHT, Tmp, sizeof (Tmp));
@@ -2403,10 +2449,12 @@ RenderAdvancedMode (
     BiosStrCat (Tmp, sizeof (Tmp), "  (32 bpp, 2x HiDPI)");
     DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 3 * Step, COL_WHITE, Tmp);
 
-    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 4 * Step, COL_TEXT_SEC, "NVMe Storage / ESP");
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 4 * Step, COL_TEXT_SEC, "Storage / ESP");
     BiosFmtU32 (Num, sizeof (Num), (UINT32)State->Info.PrimaryDiskGiB);
     BiosStrCpy (Tmp, sizeof (Tmp), Num);
-    BiosStrCat (Tmp, sizeof (Tmp), " GB Apple ANS2  |  ESP: ");
+    BiosStrCat (Tmp, sizeof (Tmp), " GB ");
+    BiosStrCat (Tmp, sizeof (Tmp), State->Info.StorageName);
+    BiosStrCat (Tmp, sizeof (Tmp), "  |  ESP: ");
     BiosStrCat (Tmp, sizeof (Tmp), State->Info.EspWritable ? "Writable" : "Read-Only");
     DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 4 * Step, COL_WHITE, Tmp);
 
@@ -2451,6 +2499,15 @@ RenderAdvancedMode (
     BiosFmtU32 (Num, sizeof (Num), State->Info.MouseClicks);
     BiosStrCat (Tmp, sizeof (Tmp), Num);
     DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx,         Sy + 8 * Step, COL_TEXT_PRI, Tmp);
+
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 9 * Step, COL_TEXT_SEC, "CPU Virtualization (EL2)");
+    if (!State->Info.VirtSupported) {
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_TEXT_MUTED, "Unavailable (EL1 Boot Profile)");
+    } else if (State->Config.VirtualizationEnable != 0u) {
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_GREEN, "FEAT_NV2 Armed  (Hyper-V / WSL2 Ready)");
+    } else {
+      DrawTextFace (Buf, W, H, &mAuroraFontBody, Vx, Sy + 9 * Step, COL_AMBER, "FEAT_NV2 Armed  (Disarms to EL1 on OS Boot)");
+    }
   } else if (State->ActiveTab == AURORA_TAB_BOOT) {
     DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 18, PaneY + 100, COL_ORANGE_HI, "UEFI Boot Option Priorities (Double-Click to Boot)");
   }

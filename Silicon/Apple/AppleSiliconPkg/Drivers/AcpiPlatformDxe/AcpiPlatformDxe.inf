@@ -24,6 +24,11 @@
 
 [Sources]
   AcpiPlatform.c
+  AcpiPlatformInternal.h
+  AcpiDisplayGpuPublisher.c
+  AcpiMediaBatteryPublisher.c
+  AcpiAnsPublisher.c
+  AuraAcpiPatchHelpers.h
   AuraJ516cGpuDevice.c
   AuraJ516cGpuDevice.h
   NtasiGpuReservationGuard.h
@@ -35,6 +40,8 @@
   AuraJ813DisplayDevice.h
   AuraJ813UnifiedDisplay.c
   AuraJ813UnifiedDisplay.h
+  AuraUsbAcpiPublisher.c
+  AuraUsbAcpiPublisher.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -52,6 +59,7 @@
   # struct. Added 2026-07-31 with NTAS0023 publication; nothing in this module
   # needed BaseMemoryLib before that.
   BaseMemoryLib
+  CacheMaintenanceLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   AppleDTLib

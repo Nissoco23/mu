@@ -125,6 +125,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Air (M5, 2026)"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"Mac17,3"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (Mac17,3)"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosLiftAdtIdentity|TRUE
   # J813 (M5) exposes usb-drd0, usb-drd1 and usb-drd3 -- no usb-drd2. m1n1 brings
   # up all three (USB0/USB1/USB3). These PCDs are used as a loop *bound*, so the
   # non-contiguous indexing cannot be expressed exactly; 4 covers 0..3, and the
@@ -237,7 +238,6 @@ J813BoardPkg/AcpiTables/DeviceAcpiTables.inf
 #
 MdeModulePkg/Application/HelloWorld/HelloWorld.inf
 AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
-AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
 
 #
 # Deliberately after the !includes: the last assignment wins, and the family
@@ -274,13 +274,6 @@ AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
 #
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|1
-  # Use Aurora Silicon Gaming UEFI BIOS (8F3C9A10-4D2B-4E7A-91C5-3A8E7D2F01B4)
-  # as the interactive Boot Manager Menu / Firmware Setup UI on J813.
-  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
-  gAppleSiliconPkgTokenSpaceGuid.PcdUIApplicationFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
-!ifdef $(AURORA_BOOT_TO_BIOS)
-  gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|$(AURORA_BOOT_TO_BIOS)
-!endif
 
 !if $(NTASI_AURA_WINDOWS) == TRUE
   [LibraryClasses.AARCH64]

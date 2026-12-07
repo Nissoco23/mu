@@ -175,6 +175,16 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   # Installed only at EL1 on cpu6 of a J804 (J804AcpiDxe).
   INF MacBookPro2026Pkg/Drivers/J804AcpiDxe/J804AcpiDxe.inf
   INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804AcpiTables.inf
+  # Gated Apple N1 wireless bus (\_SB.N1PC, ACPI\AURA8040): installed only when
+  # /chosen/aura,windows-n1-v1 and guarded EL2 census readbacks validate.
+  INF MacBookPro2026Pkg/Drivers/J804N1AcpiDxe/J804N1AcpiDxe.inf
+  INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804N1Ssdt.inf
+  # Gated Borealis Audio (NTAS0081), FaceTime HD Camera ISP (AURA8190/NTAS0090),
+  # and Touch ID (NTAS00B0) SSDTs.
+  INF MacBookPro2026Pkg/Drivers/J804MediaAcpiDxe/J804MediaAcpiDxe.inf
+  INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804AudioSsdt.inf
+  INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804Isp0Ssdt.inf
+  INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804MesaSsdt.inf
 !if $(J804_WINDOWS_VUART) == TRUE
   INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804Dbg2Table.inf
 !endif

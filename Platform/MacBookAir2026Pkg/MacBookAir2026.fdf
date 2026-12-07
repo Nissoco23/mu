@@ -356,7 +356,6 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
 #}
 
 !include AppleSiliconPkg/FrontpageFdf.inc
-  INF AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 16

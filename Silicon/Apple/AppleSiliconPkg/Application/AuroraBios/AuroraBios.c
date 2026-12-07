@@ -12,13 +12,17 @@
 **/
 
 #include <Uefi.h>
+#include <PiDxe.h>
 #include <Guid/GlobalVariable.h>
 #include <Guid/FileInfo.h>
+#include <Library/AppleDTLib.h>
+#include <Library/ArmHvcLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/CpuLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
+#include <Library/DxeServicesTableLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
@@ -150,7 +154,7 @@ LoadConfigFromEsp (
 
     {
       EFI_FILE_PROTOCOL  *EfiDir = NULL;
-      if (!EFI_ERROR (Root->Open (Root, &EfiDir, L"\\EFI", EFI_FILE_MODE_READ, 0)) && EfiDir != NULL) {
+      if (!EFI_ERROR (Root->Open (Root, &EfiDir, L"\\EFI", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && EfiDir != NULL) {
         *EspWritable = TRUE;
         EfiDir->Close (EfiDir);
       }
@@ -339,10 +343,16 @@ SaveBiosConfig (
          );
 
   EspSt = SaveConfigToEsp (&Host->State.Config);
+  Host->State.Info.EspWritable = !EFI_ERROR (EspSt);
   if (!EFI_ERROR (EspSt)) {
     Host->State.Info.EspConfigFound = TRUE;
-    Host->State.Info.EspWritable    = TRUE;
   }
+  DEBUG ((
+    DEBUG_ERROR,
+    "[AURORA SETUP] Saved config: Virt=%u EspSt=%r\r\n",
+    Host->State.Config.VirtualizationEnable,
+    EspSt
+    ));
   CommitBootOrderVariable (Host);
   CopyMem (&Host->State.SavedConfig, &Host->State.Config, sizeof (AURORA_BIOS_CONFIG));
 }
@@ -467,6 +477,89 @@ ScanUsbHidOnDemand (
   DiscoverInputProtocols (Host);
 }
 
+// J804 G0 GPU handoff contract constants (matches Include/J804GpuHandoff.h)
+#define AURORA_J804_GPU_ADT_PROP       "aura,windows-gpu-v1"
+#define AURORA_J804_GPU_ADT_PROP_SIZE  16u
+#define AURORA_J804_GPU_HANDOFF_SIZE   0x4000ULL
+#define AURORA_J804_GPU_HANDOFF_MAGIC  0x31484741u
+#define AURORA_J804_GPU_HO_POOL_SIZE   0x58u
+
+STATIC
+UINT64
+ReadTotalRamMiB (
+  VOID
+  )
+{
+  CONST struct boot_args  *BootArgs = (CONST struct boot_args *)(UINTN)FixedPcdGet64 (PcdBootArgsPointer);
+  UINT64                  Bytes     = 0;
+
+  if (BootArgs != NULL) {
+    if (BootArgs->version == 2) {
+      switch (BootArgs->revision) {
+        case 1: Bytes = BootArgs->rv1.mem_size_actual; break;
+        case 2: Bytes = BootArgs->rv2.mem_size_actual; break;
+        case 3: Bytes = BootArgs->rv3.mem_size_actual; break;
+        default: break;
+      }
+    }
+    if (Bytes < (256ULL * 1024ULL * 1024ULL)) {
+      Bytes = BootArgs->mem_size;
+    }
+  }
+  if (Bytes < (256ULL * 1024ULL * 1024ULL)) {
+    Bytes = PcdGet64 (PcdSystemMemorySize);
+  }
+  return Bytes / (1024ULL * 1024ULL);
+}
+
+STATIC
+VOID
+ProbeJ804GpuPool (
+  OUT BOOLEAN  *OutActive,
+  OUT UINT32   *OutPoolMiB
+  )
+{
+  dt_node_t                        *Chosen;
+  CONST UINT8                      *Prop;
+  size_t                           PropLen = 0;
+  UINT64                           Ipa;
+  UINT64                           Size;
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
+
+  *OutActive  = FALSE;
+  *OutPoolMiB = 0;
+
+  Chosen = dt_get ("/chosen");
+  if (Chosen == NULL) {
+    return;
+  }
+  Prop = (CONST UINT8 *)dt_node_prop (Chosen, AURORA_J804_GPU_ADT_PROP, &PropLen);
+  if (Prop == NULL || PropLen != AURORA_J804_GPU_ADT_PROP_SIZE) {
+    return;
+  }
+
+  Ipa  = ReadUnaligned64 ((CONST UINT64 *)(Prop + 0));
+  Size = ReadUnaligned64 ((CONST UINT64 *)(Prop + 8));
+  if (Ipa == 0 || Size != AURORA_J804_GPU_HANDOFF_SIZE) {
+    return;
+  }
+
+  *OutActive = TRUE;
+  if (gDS != NULL &&
+      !EFI_ERROR (gDS->GetMemorySpaceDescriptor (Ipa, &Desc)) &&
+      Desc.GcdMemoryType != EfiGcdMemoryTypeNonExistent) {
+    CONST volatile UINT32  *Hdr   = (CONST volatile UINT32 *)(UINTN)Ipa;
+    UINT32                 Magic  = Hdr[0];
+    if (Magic == AURORA_J804_GPU_HANDOFF_MAGIC) {
+      UINT64  PoolBytes = (UINT64)Hdr[AURORA_J804_GPU_HO_POOL_SIZE / 4] |
+                          ((UINT64)Hdr[(AURORA_J804_GPU_HO_POOL_SIZE / 4) + 1] << 32);
+      if (PoolBytes >= (1024ULL * 1024ULL) && PoolBytes <= (32ULL * 1024ULL * 1024ULL * 1024ULL)) {
+        *OutPoolMiB = (UINT32)(PoolBytes / (1024ULL * 1024ULL));
+      }
+    }
+  }
+}
+
 STATIC
 VOID
 PopulateTelemetryAndBootOptions (
@@ -477,10 +570,122 @@ PopulateTelemetryAndBootOptions (
   UINTN       Count    = 0;
   UINTN       I;
   UINT64      MaxBytes = 0;
+  UINT32      SocId    = FixedPcdGet32 (PcdAppleSocIdentifier);
 
-  Host->State.Info.CpuCores      = PcdGet32 (PcdCoreCount);
-  Host->State.Info.TotalRamMiB   = PcdGet64 (PcdSystemMemorySize) / (1024ULL * 1024ULL);
-  Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+  Host->State.Info.CpuCores    = PcdGet32 (PcdCoreCount);
+  Host->State.Info.TotalRamMiB = ReadTotalRamMiB ();
+
+  // Populate dynamic platform and SoC identity from live ADT + SMBIOS PCDs
+  {
+    dt_node_t    *Root     = dt_get ("/");
+    CONST CHAR8  *AdtModel = NULL;
+    CONST CHAR8  *AdtTgt   = NULL;
+    size_t       Len       = 0;
+    CONST CHAR8  *ModelNum = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemModelNumber);
+    CONST CHAR8  *Sku      = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemSku);
+    CONST CHAR8  *CpuModel = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosCpuModel);
+    CONST CHAR8  *CpuId    = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosCpuIdentifier);
+    CONST CHAR8  *BoardTag = NULL;
+
+    if (Root != NULL) {
+      AdtModel = (CONST CHAR8 *)dt_node_prop (Root, "model", &Len);
+      if (AdtModel != NULL && (Len == 0 || AdtModel[0] == '\0')) {
+        AdtModel = NULL;
+      }
+      Len    = 0;
+      AdtTgt = (CONST CHAR8 *)dt_node_prop (Root, "target-type", &Len);
+      if (AdtTgt != NULL && (Len == 0 || AdtTgt[0] == '\0')) {
+        AdtTgt = NULL;
+      }
+    }
+
+    if (AdtModel != NULL) {
+      ModelNum = AdtModel;
+    }
+    if (AdtTgt != NULL) {
+      BoardTag = AdtTgt;
+    } else if (Sku != NULL && Sku[0] != '\0' && AsciiStrLen (Sku) <= 12u) {
+      BoardTag = Sku;
+    } else if (SocId == 0x8152u) {
+      BoardTag = "J804";
+    } else if (SocId == 0x8142u) {
+      BoardTag = "J813";
+    } else if (SocId == 0x6031u) {
+      BoardTag = "J516c";
+    }
+
+    if (ModelNum != NULL && ModelNum[0] != '\0' && BoardTag != NULL && BoardTag[0] != '\0') {
+      AsciiSPrint (
+        Host->State.Info.PlatformName,
+        sizeof (Host->State.Info.PlatformName),
+        "Apple %a (%a)",
+        ModelNum,
+        BoardTag
+        );
+    } else if (ModelNum != NULL && ModelNum[0] != '\0') {
+      AsciiSPrint (
+        Host->State.Info.PlatformName,
+        sizeof (Host->State.Info.PlatformName),
+        "Apple %a",
+        ModelNum
+        );
+    }
+
+    if (CpuModel != NULL && CpuId != NULL && CpuModel[0] != '\0' && CpuId[0] != '\0') {
+      AsciiSPrint (
+        Host->State.Info.SocName,
+        sizeof (Host->State.Info.SocName),
+        "%a (%a) %u-Core",
+        CpuModel,
+        CpuId,
+        Host->State.Info.CpuCores
+        );
+      AsciiSPrint (
+        Host->State.Info.SocShortName,
+        sizeof (Host->State.Info.SocShortName),
+        "%a %a",
+        CpuModel,
+        CpuId
+        );
+    }
+  }
+
+  if (SocId == 0x8152u) {
+    AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G18G (M6)");
+    AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Carrier AHCI");
+    AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 120Hz");
+    ProbeJ804GpuPool (&Host->State.Info.GpuPoolActive, &Host->State.Info.GpuPoolMiB);
+  } else if (SocId == 0x8142u) {
+    AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G17G C0 (M5)");
+    AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Apple ANS2");
+    AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 60Hz");
+    Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+    Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
+  } else if (SocId == 0x6031u) {
+    AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G15C (M3 Max)");
+    AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Apple ANS2");
+    AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 120Hz");
+    Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+    Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
+  } else {
+    AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple Silicon GPU");
+    AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "UEFI Block Storage");
+    AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 60Hz");
+    Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+    Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
+  }
+
+  {
+    ARM_HVC_ARGS  Call;
+    ZeroMem (&Call, sizeof (Call));
+    Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+    Call.Arg1 = AURORA_NV2_CTL_OP_QUERY;
+    ArmCallHvc (&Call);
+    if (Call.Arg0 == AURORA_NV2_CTL_ACK) {
+      Host->State.Info.VirtSupported = ((Call.Arg1 & AURORA_NV2_CTL_CAP_SUPPORTED) != 0);
+      Host->State.Info.VirtArmed     = ((Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0);
+    }
+  }
 
   // Populate firmware version string cleanly (avoid bare "1.0")
   {
@@ -1035,7 +1240,7 @@ AuroraBiosEntryPoint (
                                  AuroraBiosKblLevelToPwm (Host->State.Config.KbdBacklightLevel)
                                  );
 
-  // Bring up built-in MacBook Air Keyboard + MultiTouch Trackpad over MTP DockChannel!
+  // Bring up built-in Keyboard + Trackpad (J804 Carrier I0 Mailbox or DockChannel MTP)
   (VOID)AuroraMtpHwInit (&Host->Mtp);
   Host->State.Info.MtpActive    = Host->Mtp.Available;
   Host->State.Info.MtpKbReady   = Host->Mtp.Keyboard.Ready;
@@ -1043,6 +1248,11 @@ AuroraBiosEntryPoint (
   Host->State.Info.MtpFwLoaded  = Host->Mtp.FwLoaded;
   Host->State.Info.MtpPacketsRx = Host->Mtp.PacketsRx;
   AsciiStrCpyS (Host->State.Info.MtpFwSource, sizeof (Host->State.Info.MtpFwSource), Host->Mtp.FwSource);
+  AsciiStrCpyS (
+    Host->State.Info.InputBusName,
+    sizeof (Host->State.Info.InputBusName),
+    Host->Mtp.UseCarrierMailbox ? "Carrier I0 Mailbox" : "DockChannel CH1"
+    );
 
   UpdateClock (Host);
   AuroraBiosBuildLayout (&Host->State);
@@ -1050,7 +1260,7 @@ AuroraBiosEntryPoint (
 
   DEBUG ((
     DEBUG_ERROR,
-    "[AURORA SETUP] LIVE at %ux%u (%ux HiDPI, %u bpp, IRQ=%u) | BootEntries=%u | MTP: KB=%u TP=%u FW=%a | KBL=%u\r\n",
+    "[AURORA SETUP] LIVE at %ux%u (%ux HiDPI, %u bpp, IRQ=%u) | BootEntries=%u | MTP: KB=%u TP=%u FW=%a | KBL=%u | NV2=%u/%u\r\n",
     Host->State.Info.GopWidth,
     Host->State.Info.GopHeight,
     (UINT32)Host->State.UiScale,
@@ -1060,7 +1270,9 @@ AuroraBiosEntryPoint (
     Host->State.Info.MtpKbReady ? 1u : 0u,
     Host->State.Info.MtpTpReady ? 1u : 0u,
     Host->State.Info.MtpFwSource,
-    Host->State.Info.KblActive ? 1u : 0u
+    Host->State.Info.KblActive ? 1u : 0u,
+    Host->State.Info.VirtSupported ? 1u : 0u,
+    Host->State.Info.VirtArmed ? 1u : 0u
     ));
 
   if (gST->ConOut != NULL) {
@@ -1133,6 +1345,7 @@ AuroraBiosEntryPoint (
 
       case AURORA_ACTION_SAVE_AND_REBOOT:
         SaveBiosConfig (Host);
+        AuroraMtpHwPublishHandoff (&Host->Mtp);
         ClearGopScreen (Host->Gop);
         gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
         Running = FALSE;
@@ -1175,9 +1388,12 @@ AuroraBiosEntryPoint (
                 gST->ConOut->EnableCursor (gST->ConOut, TRUE);
               }
               EfiBootManagerBoot (&Host->BootOptions[K]);
+              AuroraMtpHwResume (&Host->Mtp);
               if (gST->ConOut != NULL) {
                 gST->ConOut->EnableCursor (gST->ConOut, FALSE);
               }
+              ClearGopScreen (Host->Gop);
+              Host->State.FullRedrawNeeded = TRUE;
               AuroraBiosSetStatus (&Host->State, "Boot option returned to Aurora UEFI Setup", 0x00F59E0Bu);
               break;
             }
@@ -1194,13 +1410,17 @@ AuroraBiosEntryPoint (
           gST->ConOut->EnableCursor (gST->ConOut, TRUE);
         }
         LaunchInternalShell (ImageHandle);
+        AuroraMtpHwResume (&Host->Mtp);
         if (gST->ConOut != NULL) {
           gST->ConOut->EnableCursor (gST->ConOut, FALSE);
         }
+        ClearGopScreen (Host->Gop);
+        Host->State.FullRedrawNeeded = TRUE;
         AuroraBiosSetStatus (&Host->State, "Returned from UEFI Shell", 0x00FF8533u);
         break;
 
       case AURORA_ACTION_POWER_OFF:
+        AuroraMtpHwPublishHandoff (&Host->Mtp);
         ClearGopScreen (Host->Gop);
         gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
         Running = FALSE;
@@ -1212,12 +1432,15 @@ AuroraBiosEntryPoint (
     }
 
     if (Running) {
-      // Yield via architectural WFI (CpuSleep): on Aura EL2 this drives the
-      // unlocked 60 FPS BGRA->X2R10G10B10 scanout converter (160 lines/WFI)
-      // and 1 kHz MTP IOP mailbox pump while eliminating 3.8M/s CNTPCT spin
-      // traps from gBS->Stall()!
-      if (GetInterruptState ()) {
-        CpuSleep ();
+      // Yield via architectural WFI when at EL1 under Aura carrier: HCR_EL2.TWI
+      // traps guest WFI safely (preserving GPRs on T8152/T8142/T6031), drives
+      // the unlocked 60 FPS BGRA->X2R10G10B10 shadow scanout converter (160
+      // lines/WFI), and pumps the EL2 MTP/input loop at 1 kHz. Never execute
+      // bare WFI at EL2.
+      UINT64  CurrentEl = 0;
+      __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+      if (((CurrentEl >> 2) & 3ULL) == 1ULL && GetInterruptState ()) {
+        __asm__ volatile ("wfi" ::: "memory");
       } else {
         gBS->Stall (4000);
       }

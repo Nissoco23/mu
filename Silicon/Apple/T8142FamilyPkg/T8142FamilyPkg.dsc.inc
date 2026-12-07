@@ -33,7 +33,7 @@
   #gArmTokenSpaceGuid.PcdArmArchTimerFreqInHz|0
   gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|19 # placeholder
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|17 # phys timer IRQ number (this is arbitrary because per-cpu fiq)
-  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20 #this disables the HV timer
+  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|26 # Non-Secure EL2 physical timer PPI for nested Hyper-V
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18 #virt timer
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|2
 
@@ -56,7 +56,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8142"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M5"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosECoreMaxFreqMhz|2700
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosPCoreMaxFreqMhz|3516
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosPCoreMaxFreqMhz|4464
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosBootFreqMhz|3516
 
   #
@@ -85,6 +85,7 @@
   #
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|10|UINT32|0x00004406
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|2|UINT32|0x00004407
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10020000000
 
 #AIC/GIC configuration settings
   #
@@ -193,7 +194,7 @@
 
 [LibraryClasses.common]
   MemoryInitPeiLib|T8142FamilyPkg/Library/MemoryInitPeiLib/MemoryInitPeiLib.inf
-  MsPlatformDevicesLib  |T8142FamilyPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
+  MsPlatformDevicesLib  |AppleSiliconPkg/Library/MsPlatformDevicesLib/MsPlatformDevicesLib.inf
 
 [Components.common]
 

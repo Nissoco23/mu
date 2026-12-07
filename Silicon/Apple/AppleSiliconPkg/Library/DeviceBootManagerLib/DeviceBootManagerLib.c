@@ -10,6 +10,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Uefi.h>
+#include <PiDxe.h>
 
 #include <DfciSystemSettingTypes.h>
 
@@ -18,17 +19,27 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Guid/MsBootMenuGuid.h>
 #include <Guid/DfciPacketHeader.h>
 
+#include <IndustryStandard/Acpi.h>
+#include <Protocol/AcpiSystemDescriptionTable.h>
+#include <Protocol/AcpiTable.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/FirmwareVolume2.h>
 #include <Protocol/OnScreenKeyboard.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/TpmPpProtocol.h>
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
+#include "../../Application/AuroraBios/AuroraMtpInput.h"
 
+#include <Library/AppleDTLib.h>
+#include <Library/ArmHvcLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/ConsoleMsgLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DeviceBootManagerLib.h>
 #include <Library/DevicePathLib.h>
+#include <Library/DxeServicesTableLib.h>
 #include <Library/HobLib.h>
+#include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/MsBootManagerSettingsLib.h>
 #include <Library/MsBootOptionsLib.h>
@@ -58,6 +69,13 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 
 static EFI_EVENT  mPreReadyToBootEvent;
 static EFI_EVENT  mPostReadyToBootEvent;
+STATIC EFI_GUID   mAuroraBiosConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
+
+STATIC
+VOID
+AuroraApplyVirtualizationPolicy (
+  VOID
+  );
 
 CHAR8  mMemoryType[][30] = {
   // Value for PcdMemoryMapTypes
@@ -703,6 +721,10 @@ PostReadyToBoot (
     Status = UpdateFacsHardwareSignature (DefaultFacsHwSigAlgorithm);
   }
 
+  if (!BootCurrentIsInternalShell ()) {
+    AuroraApplyVirtualizationPolicy ();
+  }
+
   return;
 }
 
@@ -1139,9 +1161,198 @@ AuroraKeyRequestsBios (
   return FALSE;
 }
 
+STATIC EFI_GUID  mAuroraBdsConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
+
 STATIC
 BOOLEAN
-AuroraLoadEspBiosConfig (
+AuroraM6InBitmapRequestsBios (
+  IN CONST UINT8  *Bitmap
+  )
+{
+  // USB HID Keyboard/Keypad usages: F2=0x3B, Delete=0x4C, Esc=0x29, B=0x05
+  STATIC CONST UINT8  Hotkeys[] = { 0x3Bu, 0x4Cu, 0x29u, 0x05u };
+  UINTN               I;
+
+  for (I = 0; I < ARRAY_SIZE (Hotkeys); I++) {
+    UINT8  U = Hotkeys[I];
+    if ((Bitmap[U >> 3] & (UINT8)(1u << (U & 7u))) != 0u) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+AuroraCheckJ804MailboxHotkey (
+  VOID
+  )
+{
+  UINT64                           CurrentEl = 0;
+  dt_node_t                        *Chosen;
+  CONST UINT8                      *Prop;
+  size_t                           PropLen   = 0;
+  UINT64                           Base;
+  UINT32                           Size;
+  UINT32                           Gsiv;
+  UINT32                           Features;
+  UINT32                           Version;
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
+  EFI_STATUS                       Status;
+  UINT32                           Id;
+  UINT32                           Ver;
+  UINT32                           Iter;
+  BOOLEAN                          Requested = FALSE;
+
+  if (FixedPcdGet32 (PcdAppleSocIdentifier) != 0x8152u) {
+    return FALSE;
+  }
+
+  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+  if (((CurrentEl >> 2) & 3ULL) != 1ULL) {
+    return FALSE;
+  }
+
+  Chosen = dt_get ("/chosen");
+  if (Chosen == NULL) {
+    return FALSE;
+  }
+
+  Prop = (CONST UINT8 *)dt_node_prop (Chosen, AURORA_M6IN_ADT_PROP, &PropLen);
+  if (Prop == NULL || PropLen != AURORA_M6IN_ADT_PROP_SIZE) {
+    return FALSE;
+  }
+
+  Base     = ReadUnaligned64 ((CONST UINT64 *)(Prop + 0x00u));
+  Size     = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x08u));
+  Gsiv     = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x0Cu));
+  Features = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x10u));
+  Version  = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x14u));
+
+  if (Base != AURORA_M6IN_BASE || Size != AURORA_M6IN_SIZE ||
+      Gsiv != AURORA_M6IN_GSIV || Version != AURORA_M6IN_VERSION_MAJOR ||
+      (Features & AURORA_M6IN_FEAT_REPORTS) != AURORA_M6IN_FEAT_REPORTS ||
+      (Features & ~(AURORA_M6IN_FEAT_REPORTS | AURORA_M6IN_FEAT_SOURCES)) != 0u ||
+      (Features & AURORA_M6IN_FEAT_SOURCES) == 0u) {
+    return FALSE;
+  }
+
+  if (gDS == NULL) {
+    return FALSE;
+  }
+
+  Status = gDS->GetMemorySpaceDescriptor (Base, &Desc);
+  if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+
+  if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
+    Status = gDS->AddMemorySpace (EfiGcdMemoryTypeMemoryMappedIo, Base, Size, EFI_MEMORY_UC);
+  } else if (Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo ||
+             Desc.BaseAddress > Base ||
+             Desc.BaseAddress + Desc.Length < Base + Size) {
+    return FALSE;
+  }
+
+  if (EFI_ERROR (Status) || EFI_ERROR (gDS->SetMemorySpaceAttributes (Base, Size, EFI_MEMORY_UC))) {
+    return FALSE;
+  }
+
+  Id  = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_ID));
+  Ver = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_VERSION));
+  if (Id != AURORA_M6IN_ID_VALUE || (Ver >> 16) != AURORA_M6IN_VERSION_MAJOR) {
+    return FALSE;
+  }
+
+  // Enable polled mode briefly (0->1 latches live held keys via emit_state)
+  MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_ENABLE | AURORA_M6IN_CTRL_RESET);
+  for (Iter = 0; Iter < 8u; Iter++) {
+    UINT32  St = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_STATUS));
+    UINT32  Rl;
+    UINT8   Len;
+    UINT8   Rid;
+    UINT8   Buf[64];
+    UINT32  W;
+    if ((St & AURORA_M6IN_STATUS_PENDING) == 0u) {
+      break;
+    }
+    Rl  = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_REPORT_LEN));
+    Len = (UINT8)(Rl & 0xFFu);
+    Rid = (UINT8)((Rl >> 8) & 0xFFu);
+    if (Len > 0u && Len <= sizeof (Buf)) {
+      UINT32  Words = ((UINT32)Len + 3u) / 4u;
+      for (W = 0; W < Words; W++) {
+        UINT32  Word = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_REPORT + W * 4u));
+        Buf[W * 4u + 0u] = (UINT8)(Word & 0xFFu);
+        Buf[W * 4u + 1u] = (UINT8)((Word >> 8) & 0xFFu);
+        Buf[W * 4u + 2u] = (UINT8)((Word >> 16) & 0xFFu);
+        Buf[W * 4u + 3u] = (UINT8)((Word >> 24) & 0xFFu);
+      }
+      if (Rid == AURORA_M6IN_RID_KEYBOARD && Len >= AURORA_M6IN_LEN_KEYBOARD) {
+        if (AuroraM6InBitmapRequestsBios (Buf + 2u)) {
+          Requested = TRUE;
+        }
+      }
+    }
+    MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_POP), 1u);
+  }
+
+  // Always reset CTRL back to 0 so Windows m6input.sys or AuroraBios starts clean
+  MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_RESET);
+  return Requested;
+}
+
+STATIC
+BOOLEAN
+AuroraLoadNvramBiosConfig (
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  AURORA_BIOS_CONFIG  Tmp;
+  UINTN               Sz = sizeof (Tmp);
+
+  if (gRT == NULL) {
+    return FALSE;
+  }
+  ZeroMem (&Tmp, sizeof (Tmp));
+  if (!EFI_ERROR (gRT->GetVariable (
+                         AURORA_BIOS_CONFIG_VAR_NAME,
+                         &mAuroraBdsConfigGuid,
+                         NULL,
+                         &Sz,
+                         &Tmp
+                         )) &&
+      Sz == sizeof (Tmp) &&
+      Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
+      Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
+      Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
+    CopyMem (Cfg, &Tmp, sizeof (Tmp));
+    return TRUE;
+  }
+  return FALSE;
+}
+
+STATIC
+VOID
+AuroraConnectBlockIoForEsp (
+  VOID
+  )
+{
+  EFI_HANDLE  *Handles = NULL;
+  UINTN       Count    = 0;
+  UINTN       I;
+
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles)) && Count > 0) {
+    for (I = 0; I < Count; I++) {
+      gBS->ConnectController (Handles[I], NULL, NULL, TRUE);
+    }
+    FreePool (Handles);
+  }
+}
+
+STATIC
+BOOLEAN
+AuroraScanSimpleFsForBiosConfig (
   OUT AURORA_BIOS_CONFIG  *Cfg
   )
 {
@@ -1188,6 +1399,324 @@ AuroraLoadEspBiosConfig (
 
 STATIC
 BOOLEAN
+AuroraLoadEspBiosConfig (
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  STATIC BOOLEAN  BlockIoConnected = FALSE;
+
+  if (AuroraScanSimpleFsForBiosConfig (Cfg)) {
+    return TRUE;
+  }
+
+  if (!BlockIoConnected) {
+    BlockIoConnected = TRUE;
+    AuroraConnectBlockIoForEsp ();
+    if (AuroraScanSimpleFsForBiosConfig (Cfg)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+AuroraLoadBiosConfig (
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  AURORA_BIOS_CONFIG  Tmp;
+  UINTN               VarSize = sizeof (Tmp);
+  EFI_STATUS          Status;
+
+  ZeroMem (&Tmp, sizeof (Tmp));
+  Status = gRT->GetVariable (
+                  AURORA_BIOS_CONFIG_VAR_NAME,
+                  &mAuroraBiosConfigGuid,
+                  NULL,
+                  &VarSize,
+                  &Tmp
+                  );
+  if (!EFI_ERROR (Status) &&
+      VarSize == sizeof (Tmp) &&
+      Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
+      Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
+      Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
+    CopyMem (Cfg, &Tmp, sizeof (Tmp));
+    return TRUE;
+  }
+
+  return AuroraLoadEspBiosConfig (Cfg);
+}
+
+STATIC
+VOID
+AuroraStripInstalledMadtGicMsiFrames (
+  IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable,
+  IN EFI_ACPI_SDT_PROTOCOL    *AcpiSdt
+  )
+{
+  EFI_STATUS                   Status;
+  EFI_ACPI_SDT_HEADER          *TableHdr = NULL;
+  EFI_ACPI_TABLE_VERSION       Version;
+  UINTN                        TableKey  = 0;
+  UINTN                        Index;
+  UINT8                        *Src;
+  UINT8                        *Dst;
+  UINTN                        OrigLen;
+  UINTN                        ReadOff;
+  UINTN                        WriteOff;
+  UINT32                       Removed   = 0;
+  UINTN                        NewKey    = 0;
+
+  if (AcpiTable == NULL || AcpiSdt == NULL) {
+    return;
+  }
+
+  for (Index = 0; ; Index++) {
+    TableHdr = NULL;
+    TableKey = 0;
+    Status = AcpiSdt->GetAcpiTable (Index, &TableHdr, &Version, &TableKey);
+    if (EFI_ERROR (Status)) {
+      return;
+    }
+    if (TableHdr != NULL && TableHdr->Signature == SIGNATURE_32 ('A', 'P', 'I', 'C')) {
+      break;
+    }
+  }
+
+  OrigLen = TableHdr->Length;
+  if (OrigLen < 44u) {
+    return;
+  }
+  Src = (UINT8 *)TableHdr;
+  Dst = AllocateCopyPool (OrigLen, Src);
+  if (Dst == NULL) {
+    return;
+  }
+
+  ReadOff  = 44u;
+  WriteOff = 44u;
+  while (ReadOff + 2u <= OrigLen) {
+    UINT8  Type = Src[ReadOff];
+    UINT8  Len  = Src[ReadOff + 1u];
+    if (Len < 2u || ReadOff + Len > OrigLen) {
+      FreePool (Dst);
+      return;
+    }
+    if (Type == 0x0Du) { /* EFI_ACPI_6_3_GIC_MSI_FRAME */
+      Removed++;
+    } else {
+      if (WriteOff != ReadOff) {
+        CopyMem (Dst + WriteOff, Src + ReadOff, Len);
+      }
+      WriteOff += Len;
+    }
+    ReadOff += Len;
+  }
+
+  if (Removed > 0) {
+    ((EFI_ACPI_DESCRIPTION_HEADER *)Dst)->Length = (UINT32)WriteOff;
+    Status = AcpiTable->UninstallAcpiTable (AcpiTable, TableKey);
+    if (!EFI_ERROR (Status)) {
+      Status = AcpiTable->InstallAcpiTable (AcpiTable, Dst, WriteOff, &NewKey);
+    }
+    DEBUG ((
+      DEBUG_ERROR,
+      "[Bds] AuroraBios Virtualization=Disabled -> stripped %u GICv2m MADT subtable(s) (%u -> %u, %r)\n",
+      Removed,
+      (UINT32)OrigLen,
+      (UINT32)WriteOff,
+      Status
+      ));
+  }
+
+  FreePool (Dst);
+}
+
+STATIC
+VOID
+AuroraSyncAcpiCsrt (
+  IN BOOLEAN  WantCsrt
+  )
+{
+  EFI_STATUS                   Status;
+  EFI_ACPI_TABLE_PROTOCOL      *AcpiTable = NULL;
+  EFI_ACPI_SDT_PROTOCOL        *AcpiSdt   = NULL;
+  EFI_ACPI_SDT_HEADER          *TableHdr  = NULL;
+  EFI_ACPI_TABLE_VERSION       Version;
+  UINTN                        TableKey   = 0;
+  UINTN                        Index      = 0;
+  BOOLEAN                      HasCsrt    = FALSE;
+  UINTN                        CsrtKey    = 0;
+
+  Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable);
+  if (EFI_ERROR (Status) || AcpiTable == NULL) {
+    return;
+  }
+
+  Status = gBS->LocateProtocol (&gEfiAcpiSdtProtocolGuid, NULL, (VOID **)&AcpiSdt);
+  if (!EFI_ERROR (Status) && AcpiSdt != NULL) {
+    for (Index = 0; ; Index++) {
+      TableHdr = NULL;
+      TableKey = 0;
+      Status = AcpiSdt->GetAcpiTable (Index, &TableHdr, &Version, &TableKey);
+      if (EFI_ERROR (Status)) {
+        break;
+      }
+      if (TableHdr != NULL && TableHdr->Signature == SIGNATURE_32 ('C', 'S', 'R', 'T')) {
+        HasCsrt = TRUE;
+        CsrtKey = TableKey;
+        break;
+      }
+    }
+  }
+
+  if (!WantCsrt) {
+    if (HasCsrt) {
+      Status = AcpiTable->UninstallAcpiTable (AcpiTable, CsrtKey);
+      DEBUG ((
+        DEBUG_ERROR,
+        "[Bds] AuroraBios Virtualization=Enabled -> removed CSRT table for Hyper-V GICv3 (%r)\n",
+        Status
+        ));
+    }
+    return;
+  }
+
+  AuroraStripInstalledMadtGicMsiFrames (AcpiTable, AcpiSdt);
+
+  if (HasCsrt) {
+    return;
+  }
+
+  // Load the SoC CSRT table from PcdSocAcpiTableStorageFile and install it so
+  // Windows binds HalExtAppleInterruptController (AicHal) to native AIC3.
+  {
+    EFI_HANDLE  *FvHandles = NULL;
+    UINTN       FvCount    = 0;
+    UINTN       FvIdx;
+    CONST EFI_GUID  *AcpiFileGuid = (CONST EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile);
+
+    if (AcpiFileGuid == NULL) {
+      return;
+    }
+
+    Status = gBS->LocateHandleBuffer (
+                    ByProtocol,
+                    &gEfiFirmwareVolume2ProtocolGuid,
+                    NULL,
+                    &FvCount,
+                    &FvHandles
+                    );
+    if (EFI_ERROR (Status) || FvCount == 0 || FvHandles == NULL) {
+      return;
+    }
+
+    for (FvIdx = 0; FvIdx < FvCount && !HasCsrt; FvIdx++) {
+      EFI_FIRMWARE_VOLUME2_PROTOCOL  *Fv = NULL;
+      UINTN                          Instance;
+
+      if (EFI_ERROR (gBS->HandleProtocol (FvHandles[FvIdx], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) ||
+          Fv == NULL) {
+        continue;
+      }
+
+      for (Instance = 0; ; Instance++) {
+        VOID    *Buffer = NULL;
+        UINTN   Size    = 0;
+        UINT32  Auth    = 0;
+
+        Status = Fv->ReadSection (
+                       Fv,
+                       AcpiFileGuid,
+                       EFI_SECTION_RAW,
+                       Instance,
+                       &Buffer,
+                       &Size,
+                       &Auth
+                       );
+        if (EFI_ERROR (Status) || Buffer == NULL) {
+          break;
+        }
+
+        if (Size >= sizeof (EFI_ACPI_DESCRIPTION_HEADER)) {
+          EFI_ACPI_DESCRIPTION_HEADER  *Hdr = (EFI_ACPI_DESCRIPTION_HEADER *)Buffer;
+          if (Hdr->Signature == SIGNATURE_32 ('C', 'S', 'R', 'T')) {
+            UINTN       NewKey = 0;
+            EFI_STATUS  InstSt = AcpiTable->InstallAcpiTable (AcpiTable, Buffer, Size, &NewKey);
+            DEBUG ((
+              DEBUG_ERROR,
+              "[Bds] AuroraBios Virtualization=Disabled -> installed native AIC3 CSRT table (size=%u, %r)\n",
+              (UINT32)Size,
+              InstSt
+              ));
+            HasCsrt = !EFI_ERROR (InstSt);
+            FreePool (Buffer);
+            break;
+          }
+        }
+        FreePool (Buffer);
+      }
+    }
+
+    FreePool (FvHandles);
+  }
+}
+
+STATIC
+VOID
+AuroraApplyVirtualizationPolicy (
+  VOID
+  )
+{
+  AURORA_BIOS_CONFIG  Cfg;
+  ARM_HVC_ARGS        Call;
+  BOOLEAN             HaveCfg;
+  BOOLEAN             Nv2Armed = FALSE;
+
+  ZeroMem (&Call, sizeof (Call));
+  Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+  Call.Arg1 = AURORA_NV2_CTL_OP_QUERY;
+  ArmCallHvc (&Call);
+  if (Call.Arg0 == AURORA_NV2_CTL_ACK &&
+      (Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0ULL) {
+    Nv2Armed = TRUE;
+  }
+
+  HaveCfg = AuroraLoadBiosConfig (&Cfg);
+  if (!HaveCfg || Cfg.VirtualizationEnable != 0u) {
+    if (Nv2Armed) {
+      DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios Virtualization=Enabled -> keeping FEAT_NV2 Virtual EL2\n"));
+    }
+    AuroraSyncAcpiCsrt (!Nv2Armed);
+    return;
+  }
+
+  if (Nv2Armed) {
+    ZeroMem (&Call, sizeof (Call));
+    Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+    Call.Arg1 = AURORA_NV2_CTL_OP_DISARM;
+    ArmCallHvc (&Call);
+    DEBUG ((
+      DEBUG_ERROR,
+      "[Bds] AuroraBios Virtualization=Disabled -> disarmed FEAT_NV2 (ack=0x%lx rc=%lu)\n",
+      (UINT64)Call.Arg0,
+      (UINT64)Call.Arg1
+      ));
+    if (Call.Arg0 == AURORA_NV2_CTL_ACK && Call.Arg1 == 0ULL) {
+      Nv2Armed = FALSE;
+    }
+  } else {
+    DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios Virtualization=Disabled (already at EL1)\n"));
+  }
+
+  AuroraSyncAcpiCsrt (!Nv2Armed);
+}
+
+STATIC
+BOOLEAN
 AuroraCheckBiosBootRequest (
   VOID
   )
@@ -1213,11 +1742,17 @@ AuroraCheckBiosBootRequest (
     }
   }
 
-  // 2. Consult persistent ESP config if present. Default BootTimeoutSec=0 keeps
-  // unattended boots instantaneous (0 ms wait).
-  if (AuroraLoadEspBiosConfig (&Cfg)) {
+  // 1b. Zero-delay check of J804 carrier I0 input mailbox for held F2/DEL/ESC/B.
+  if (AuroraCheckJ804MailboxHotkey ()) {
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora BIOS hotkey detected via J804 carrier I0 mailbox\n"));
+    return TRUE;
+  }
+
+  // 2. Consult persistent ESP config or NVRAM variable if present.
+  // Default BootTimeoutSec=0 keeps unattended boots instantaneous (0 ms wait).
+  if (AuroraLoadEspBiosConfig (&Cfg) || AuroraLoadNvramBiosConfig (&Cfg)) {
     if (Cfg.EnterBiosOnce != 0 || Cfg.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS) {
-      DEBUG ((DEBUG_INFO, "[Bds] Aurora BIOS entry requested by persistent config\n"));
+      DEBUG ((DEBUG_INFO, "[Bds] Aurora BIOS entry requested by persistent config/NVRAM\n"));
       return TRUE;
     }
     if (Cfg.BootTimeoutSec > 0 && Cfg.BootTimeoutSec <= 10) {
@@ -1235,6 +1770,9 @@ AuroraCheckBiosBootRequest (
         if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN || Key.UnicodeChar == L' ') {
           break;
         }
+      }
+      if (AuroraCheckJ804MailboxHotkey ()) {
+        return TRUE;
       }
       gBS->Stall (50000); // 50 ms poll slice
       ElapsedMs += 50;

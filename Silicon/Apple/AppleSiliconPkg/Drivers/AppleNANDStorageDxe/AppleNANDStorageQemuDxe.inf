@@ -59,6 +59,7 @@
 [Guids]
   gEfiEventExitBootServicesGuid
   gEfiEventReadyToBootGuid
+  gEfiPartTypeSystemPartGuid
 
 [Pcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPublishBlockIo    ## CONSUMES

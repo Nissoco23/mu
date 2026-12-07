@@ -343,7 +343,7 @@ EarlySetup (
 
   DEBUG ((
     DEBUG_ERROR,
-    "J813 EARLY: boot_args=%p boot_dest=%p adt_src=%p adt_dest=%p adt_size=0x%x\n",
+    "PREPI EARLY: boot_args=%p boot_dest=%p adt_src=%p adt_dest=%p adt_size=0x%x\n",
     BootArgsAddr,
     PcdBootArgsDest,
     AdtSource,
@@ -377,12 +377,12 @@ EarlySetup (
 #endif
 
   CopyMem(PcdBootArgsDest, BootArgsAddr, sizeof(struct boot_args));
-  DEBUG ((DEBUG_ERROR, "J813 EARLY: boot args copied\n"));
+  DEBUG ((DEBUG_ERROR, "PREPI EARLY: boot args copied\n"));
 #if defined(J804_M1)
   J804M1CheckBootArgs (BootArgs->phys_base + BootArgs->mem_size, BootArgs->devtree_size);
 #endif
   CopyMem(PcdAdtDest, AdtSource, BootArgs->devtree_size);
-  DEBUG ((DEBUG_ERROR, "J813 EARLY: ADT copied\n"));
+  DEBUG ((DEBUG_ERROR, "PREPI EARLY: ADT copied\n"));
 
   if(dt_check(PcdAdtDest, BootArgs->devtree_size, NULL) != 0) {
     DEBUG((EFI_D_INFO | EFI_D_LOAD | EFI_D_ERROR, "no ADT supplied, exiting\n"));
@@ -391,7 +391,7 @@ EarlySetup (
 #endif
     return FALSE;
   }
-  DEBUG ((DEBUG_ERROR, "J813 EARLY: ADT validated\n"));
+  DEBUG ((DEBUG_ERROR, "PREPI EARLY: ADT validated\n"));
 
   *SystemMemoryBase = BootArgs->phys_base;
 #if defined(J804_WINDOWS_GPU)

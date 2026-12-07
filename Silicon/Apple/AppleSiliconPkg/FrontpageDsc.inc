@@ -207,7 +207,7 @@
   # connect happens in that callback, using only the device paths returned by
   # GetPlatformConnectOnConInList().
   #
-  # That is fatal on this platform. T8142FamilyPkg's MsPlatformDevicesLib has
+  # That is fatal on this platform. AppleSiliconPkg's MsPlatformDevicesLib has
   #
   #     EFI_DEVICE_PATH_PROTOCOL *gPlatformConInDeviceList[] = {NULL};
   #
@@ -241,9 +241,13 @@
 
   gMsGraphicsPkgTokenSpaceGuid.PcdUiThemeInDxe|TRUE
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerInBootOrder|TRUE
-  # The GUID of Frontpage.inf from MU_OEM_SAMPLE
-  # 4042708A-0F2D-4823-AC60-0D77B3111889
-  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x8A, 0x70, 0x42, 0x40, 0x2D, 0x0F, 0x23, 0x48, 0xAC, 0x60, 0x0D, 0x77, 0xB3, 0x11, 0x18, 0x89 }
+  # Use Aurora Silicon UEFI Setup (8F3C9A10-4D2B-4E7A-91C5-3A8E7D2F01B4) as the
+  # unified interactive Boot Manager Menu / Firmware Setup UI across Apple Silicon.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
+  gAppleSiliconPkgTokenSpaceGuid.PcdUIApplicationFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
+!ifdef $(AURORA_BOOT_TO_BIOS)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|$(AURORA_BOOT_TO_BIOS)
+!endif
 
 [Components.common]
 
@@ -326,6 +330,7 @@
   MsWheaPkg/HwhMenu/HwhMenu.inf
 
   MsCorePkg/AcpiRGRT/AcpiRgrt.inf
+  AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
   
 #######################################
 #  Shell

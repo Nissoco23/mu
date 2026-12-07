@@ -21,6 +21,7 @@
   DeviceBootManagerLib.c
 
 [Packages]
+  ArmPkg/ArmPkg.dec
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
   MsCorePkg/MsCorePkg.dec
@@ -32,8 +33,12 @@
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
+  AppleDTLib
+  ArmHvcLib
   DebugLib
+  DxeServicesTableLib
   HobLib
+  IoLib
   MemoryAllocationLib
   BaseMemoryLib
   DevicePathLib
@@ -66,6 +71,10 @@
   gDfciSettingsManagerVarNamespace
 
 [Protocols]
+  gEfiAcpiSdtProtocolGuid           ## CONSUMES
+  gEfiAcpiTableProtocolGuid         ## CONSUMES
+  gEfiBlockIoProtocolGuid           ## CONSUMES
+  gEfiFirmwareVolume2ProtocolGuid   ## CONSUMES
   gMsOSKProtocolGuid                ## CONSUMES
   gMsSWMProtocolGuid                ## CONSUMES
   gTpmPpProtocolGuid                ## CONSUMES
@@ -83,7 +92,9 @@
   gPcBdsPkgTokenSpaceGuid.PcdLowResolutionInternalShell
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios
+  gAppleSiliconPkgTokenSpaceGuid.PcdSocAcpiTableStorageFile
 
 [Depex]
   TRUE

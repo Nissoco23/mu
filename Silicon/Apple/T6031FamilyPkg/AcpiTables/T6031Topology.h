@@ -69,6 +69,18 @@
 #define T6031_GICR_FRAME_SIZE        0x0000000000020000ULL
 
 //
+// Synthetic GICv2m MSI frame emulated by Aura (hv_vgic.c) for T6031 apcie0
+// PCIe MSI delivery under FEAT_NV2 GICv3 (BCM4388 Wi-Fi/BT + GL9755 SDXC).
+// MSI_SETSPI_NS lands at 0xFFFFF040, inside DART SID-1's 16 KiB MSI page
+// (0xFFFFC000..0xFFFFFFFF) and matched by apcie0 PORT_T602X_MSIADDR.
+// SPIs [136..151] are verified unused in live J516c 27.2 ADT and within
+// T6031's 256-entry PORT_T602X_MSIMAP table.
+//
+#define T6031_GIC_V2M_BASE           0x00000000FFFFF000ULL
+#define T6031_GIC_V2M_SPI_BASE       136U
+#define T6031_GIC_V2M_SPI_COUNT      16U
+
+//
 // Architected GIC PPIs for the Windows GTDT / startup-carrier / native AIC3
 // HAL extension contract (NTASI_GIC_GTDT_VIRTUAL_LINE == 27 in
 // HalExtAppleInterruptController.c, matching T6020J414sTopology.h).
@@ -125,35 +137,93 @@
 //
 // Bit-identical to hv_aic_aliases_t6031[] in aura src/hv/windows/hv_aic_alias.c
 // and ntasi_aic3_t6031_aliases() in AuroraSilicon/drivers/AppleAic/aic3_platform.c.
-// All 7 published GSIVs (991..997) were verified free against every `interrupts`
-// property in live macOS 27.2 J516c ADT (636 distinct lines).
+// All 25 published GSIVs (970..977, 979..982, 985..997) were verified free
+// against every `interrupts` property in live macOS 27.2 J516c ADT (636
+// distinct lines; note 983/984 are identity-mapped to ANE0/dart-ane0).
 //
-// Note: dockchannel-mtp uses physical line 676 (< 1020), identity-mapped and
+// Note: dockchannel-mtp (676), nub-spmi-a0/a1 (763/765), and acio0..2-cpu
+// mailbox lines (861/862, 869/870, 877/878) are < 1020 and identity-mapped,
 // needing no CSRT alias entry.
 //
-#define T6031_J516C_GSIV_ANS          996U
-#define T6031_J516C_AIC_LINE_ANS     2366U   // /arm-io/ans, interrupts[4]
+#define T6031_J516C_GSIV_ANS               996U
+#define T6031_J516C_AIC_LINE_ANS          2366U   // /arm-io/ans, interrupts[4]
 
-#define T6031_J516C_GSIV_USB0         997U
-#define T6031_J516C_AIC_LINE_USB0    1362U   // /arm-io/usb-drd0, interrupts[0]
+#define T6031_J516C_GSIV_USB0              997U
+#define T6031_J516C_AIC_LINE_USB0         1362U   // /arm-io/usb-drd0, interrupts[0]
 
-#define T6031_J516C_GSIV_USB1         995U
-#define T6031_J516C_AIC_LINE_USB1    1390U   // /arm-io/usb-drd1, interrupts[0]
+#define T6031_J516C_GSIV_USB1              995U
+#define T6031_J516C_AIC_LINE_USB1         1390U   // /arm-io/usb-drd1, interrupts[0]
 
-#define T6031_J516C_GSIV_USB2         994U
-#define T6031_J516C_AIC_LINE_USB2    1418U   // /arm-io/usb-drd2, interrupts[0]
+#define T6031_J516C_GSIV_USB2              994U
+#define T6031_J516C_AIC_LINE_USB2         1418U   // /arm-io/usb-drd2, interrupts[0]
 
-#define T6031_J516C_GSIV_DCP          993U
-#define T6031_J516C_AIC_LINE_DCP     1032U   // /arm-io/dcp recv-not-empty
+#define T6031_J516C_GSIV_DCP               993U
+#define T6031_J516C_AIC_LINE_DCP          1032U   // /arm-io/dcp recv-not-empty
 
-#define T6031_J516C_GSIV_GFX          992U
-#define T6031_J516C_AIC_LINE_GFX     1246U   // /arm-io/gfx-asc recv-not-empty
+#define T6031_J516C_GSIV_GFX               992U
+#define T6031_J516C_AIC_LINE_GFX          1246U   // /arm-io/gfx-asc recv-not-empty
 
-#define T6031_J516C_GSIV_UART0        991U
-#define T6031_J516C_AIC_LINE_UART0   1303U   // /arm-io/uart0
+#define T6031_J516C_GSIV_UART0             991U
+#define T6031_J516C_AIC_LINE_UART0        1303U   // /arm-io/uart0
 
-#define T6031_J516C_AIC_LINE_MTP      676U   // /arm-io/dockchannel-mtp (< 1020, identity)
+#define T6031_J516C_GSIV_DART_USB0         990U
+#define T6031_J516C_AIC_LINE_DART_USB0    1366U   // /arm-io/dart-usb0
 
-#define T6031_J516C_ALIAS_COUNT         7U
+#define T6031_J516C_GSIV_DART_USB1         989U
+#define T6031_J516C_AIC_LINE_DART_USB1    1394U   // /arm-io/dart-usb1
+
+#define T6031_J516C_GSIV_DART_USB2         988U
+#define T6031_J516C_AIC_LINE_DART_USB2    1422U   // /arm-io/dart-usb2
+
+#define T6031_J516C_GSIV_ACIO0_TX0         987U
+#define T6031_J516C_AIC_LINE_ACIO0_TX0    1540U   // /arm-io/acio0 NHI TX0
+
+#define T6031_J516C_GSIV_ACIO0_RX0         986U
+#define T6031_J516C_AIC_LINE_ACIO0_RX0    1552U   // /arm-io/acio0 NHI RX0
+
+#define T6031_J516C_GSIV_DART_ACIO0        985U
+#define T6031_J516C_AIC_LINE_DART_ACIO0   1567U   // /arm-io/dart-acio0
+
+#define T6031_J516C_GSIV_APCIEC0           982U
+#define T6031_J516C_AIC_LINE_APCIEC0      1347U   // /arm-io/apciec0
+
+#define T6031_J516C_GSIV_DART_APCIEC0      981U
+#define T6031_J516C_AIC_LINE_DART_APCIEC0 1348U   // /arm-io/dart-apciec0
+
+#define T6031_J516C_GSIV_ACIO1_TX0         980U
+#define T6031_J516C_AIC_LINE_ACIO1_TX0    1588U   // /arm-io/acio1 NHI TX0
+
+#define T6031_J516C_GSIV_ACIO1_RX0         979U
+#define T6031_J516C_AIC_LINE_ACIO1_RX0    1600U   // /arm-io/acio1 NHI RX0
+
+#define T6031_J516C_GSIV_DART_ACIO1        977U
+#define T6031_J516C_AIC_LINE_DART_ACIO1   1615U   // /arm-io/dart-acio1
+
+#define T6031_J516C_GSIV_APCIEC1           976U
+#define T6031_J516C_AIC_LINE_APCIEC1      1375U   // /arm-io/apciec1
+
+#define T6031_J516C_GSIV_DART_APCIEC1      975U
+#define T6031_J516C_AIC_LINE_DART_APCIEC1 1376U   // /arm-io/dart-apciec1
+
+#define T6031_J516C_GSIV_ACIO2_TX0         974U
+#define T6031_J516C_AIC_LINE_ACIO2_TX0    1636U   // /arm-io/acio2 NHI TX0
+
+#define T6031_J516C_GSIV_ACIO2_RX0         973U
+#define T6031_J516C_AIC_LINE_ACIO2_RX0    1648U   // /arm-io/acio2 NHI RX0
+
+#define T6031_J516C_GSIV_DART_ACIO2        972U
+#define T6031_J516C_AIC_LINE_DART_ACIO2   1663U   // /arm-io/dart-acio2
+
+#define T6031_J516C_GSIV_APCIEC2           971U
+#define T6031_J516C_AIC_LINE_APCIEC2      1403U   // /arm-io/apciec2
+
+#define T6031_J516C_GSIV_DART_APCIEC2      970U
+#define T6031_J516C_AIC_LINE_DART_APCIEC2 1404U   // /arm-io/dart-apciec2
+
+#define T6031_J516C_AIC_LINE_MTP           676U   // /arm-io/dockchannel-mtp (< 1020, identity)
+#define T6031_J516C_AIC_LINE_SPMI_A0       763U   // /arm-io/nub-spmi-a0 (< 1020, identity)
+#define T6031_J516C_AIC_LINE_SPMI_A1       765U   // /arm-io/nub-spmi-a1 (< 1020, identity)
+
+#define T6031_J516C_ALIAS_COUNT             25U
 
 #endif /* T6031_TOPOLOGY_H_ */
