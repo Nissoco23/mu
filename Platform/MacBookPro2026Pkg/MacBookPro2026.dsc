@@ -249,8 +249,13 @@
 !endif
 
 [PcdsFixedAtBuild.common]
-  # Enter the built-in shell without depending on the graphical settings UI.
-  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x83, 0xA5, 0x04, 0x7C, 0x3E, 0x9E, 0x1C, 0x4F, 0xAD, 0x65, 0xE0, 0x52, 0x68, 0xD0, 0xB4, 0xD1 }
+  # Use Aurora Silicon UEFI Setup (8F3C9A10-4D2B-4E7A-91C5-3A8E7D2F01B4)
+  # as the interactive Boot Manager Menu / Firmware Setup UI on J804.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
+  gAppleSiliconPkgTokenSpaceGuid.PcdUIApplicationFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
+!ifdef $(AURORA_BOOT_TO_BIOS)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|$(AURORA_BOOT_TO_BIOS)
+!endif
   gEfiMdeModulePkgTokenSpaceGuid.PcdResetOnMemoryTypeInformationChange|FALSE
   # RAM-only variables: nothing can reach the QSPI NVRAM.
   gEfiMdeModulePkgTokenSpaceGuid.PcdEmuVariableNvModeEnable|TRUE
@@ -294,6 +299,7 @@
 
 [Components.common]
   MacBookPro2026Pkg/Applications/J804BootProbe/J804BootProbe.inf
+  AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
   T8152FamilyPkg/Drivers/J804CheckpointDxe/J804CheckpointDxe.inf
   MacBookPro2026Pkg/AcpiTables/J804AcpiTables.inf
   MacBookPro2026Pkg/Drivers/J804AcpiDxe/J804AcpiDxe.inf

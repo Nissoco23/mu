@@ -32,8 +32,8 @@ set -eu
 source_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$source_root"
 case "$(git branch --show-current)" in
-    j804-windows|j804-windows-*) ;;
-    *) echo "J804 windows firmware must be built from the j804-windows branch (or a j804-windows-* topic branch)" >&2
+    j804-windows|j804-windows-*|j804-*|unified-windows|unified-windows-*) ;;
+    *) echo "J804 windows firmware must be built from j804-windows, unified-windows, or a topic branch" >&2
        exit 1 ;;
 esac
 test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
@@ -56,8 +56,9 @@ usb=${WM6_J804_USB:-FALSE}
 gpu=${WM6_J804_GPU:-FALSE}
 input=${WM6_J804_INPUT:-FALSE}
 scanout=${WM6_J804_SCANOUT:-FALSE}
-for flag in "$ans" "$vuart" "$ahci" "$usb" "$gpu" "$input" "$scanout"; do
-    case "$flag" in TRUE|FALSE) ;; *) echo "WM6_J804_* must be TRUE or FALSE" >&2; exit 1 ;; esac
+aurora_bios=${WM6_AURORA_BOOT_TO_BIOS:-FALSE}
+for flag in "$ans" "$vuart" "$ahci" "$usb" "$gpu" "$input" "$scanout" "$aurora_bios"; do
+    case "$flag" in TRUE|FALSE) ;; *) echo "WM6_J804_* / WM6_AURORA_BOOT_TO_BIOS must be TRUE or FALSE" >&2; exit 1 ;; esac
 done
 if test "$usb" = TRUE && test "$ahci" != TRUE; then
     echo "WM6_J804_USB=TRUE needs WM6_J804_AHCI=TRUE" >&2
@@ -74,6 +75,8 @@ fi
 # Named only when set, so every older variant keeps its flags stamp and manifest.
 scanout_flag=
 test "$scanout" = TRUE && scanout_flag=" J804_WINDOWS_SCANOUT=TRUE"
+aurora_bios_flag=
+test "$aurora_bios" = TRUE && aurora_bios_flag=" AURORA_BOOT_TO_BIOS=TRUE"
 if test "$input" = TRUE && test "$ahci" != TRUE; then
     echo "WM6_J804_INPUT=TRUE needs WM6_J804_AHCI=TRUE" >&2
     exit 1
@@ -97,7 +100,7 @@ build_dir=$source_root/Build/MacBookPro2026-AARCH64
 # The default, vUART, AHCI, USB, GPU and input variants share build_dir, and the manifest scans every
 # PE and ACPI table in it: never build one variant over the other's output.
 flags_stamp=$build_dir/.wm6-j804-windows-flags
-build_flags="J804_WINDOWS_ANS=$ans J804_WINDOWS_VUART=$vuart J804_WINDOWS_AHCI=$ahci J804_WINDOWS_USB=$usb J804_WINDOWS_GPU=$gpu J804_WINDOWS_INPUT=$input$scanout_flag"
+build_flags="J804_WINDOWS_ANS=$ans J804_WINDOWS_VUART=$vuart J804_WINDOWS_AHCI=$ahci J804_WINDOWS_USB=$usb J804_WINDOWS_GPU=$gpu J804_WINDOWS_INPUT=$input$scanout_flag$aurora_bios_flag"
 if test "${WM6_CLEAN:-0}" = 1; then
     rm -rf "$build_dir"
 elif test -d "$build_dir" && test "$(cat "$flags_stamp" 2>/dev/null)" != "$build_flags"; then
@@ -117,6 +120,7 @@ log=$output_root/build.log
     "BLD_*_J804_WINDOWS_AHCI=$ahci" "BLD_*_J804_WINDOWS_USB=$usb" \
     "BLD_*_J804_WINDOWS_GPU=$gpu" "BLD_*_J804_WINDOWS_INPUT=$input" \
     "BLD_*_J804_WINDOWS_SCANOUT=$scanout" \
+    "BLD_*_AURORA_BOOT_TO_BIOS=$aurora_bios" \
     "BLD_*_SOURCE_PREFIX_MAP=$source_root" \
     > "$log" 2>&1 || {
     tail -50 "$log" >&2

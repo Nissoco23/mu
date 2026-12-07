@@ -44,6 +44,7 @@
   CpuLib
   DebugLib
   DevicePathLib
+  DxeServicesTableLib
   IoLib
   MemoryAllocationLib
   PcdLib
@@ -72,5 +73,11 @@
   gArmTokenSpaceGuid.PcdSystemMemorySize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813GpuLocalPool
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
   gPcBdsPkgTokenSpaceGuid.PcdShellFile
