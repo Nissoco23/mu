@@ -1452,6 +1452,91 @@ AuroraLoadBiosConfig (
 
 STATIC
 VOID
+AuroraStripInstalledMadtGicMsiFrames (
+  IN EFI_ACPI_TABLE_PROTOCOL  *AcpiTable,
+  IN EFI_ACPI_SDT_PROTOCOL    *AcpiSdt
+  )
+{
+  EFI_STATUS                   Status;
+  EFI_ACPI_SDT_HEADER          *TableHdr = NULL;
+  EFI_ACPI_TABLE_VERSION       Version;
+  UINTN                        TableKey  = 0;
+  UINTN                        Index;
+  UINT8                        *Src;
+  UINT8                        *Dst;
+  UINTN                        OrigLen;
+  UINTN                        ReadOff;
+  UINTN                        WriteOff;
+  UINT32                       Removed   = 0;
+  UINTN                        NewKey    = 0;
+
+  if (AcpiTable == NULL || AcpiSdt == NULL) {
+    return;
+  }
+
+  for (Index = 0; ; Index++) {
+    TableHdr = NULL;
+    TableKey = 0;
+    Status = AcpiSdt->GetAcpiTable (Index, &TableHdr, &Version, &TableKey);
+    if (EFI_ERROR (Status)) {
+      return;
+    }
+    if (TableHdr != NULL && TableHdr->Signature == SIGNATURE_32 ('A', 'P', 'I', 'C')) {
+      break;
+    }
+  }
+
+  OrigLen = TableHdr->Length;
+  if (OrigLen < 44u) {
+    return;
+  }
+  Src = (UINT8 *)TableHdr;
+  Dst = AllocateCopyPool (OrigLen, Src);
+  if (Dst == NULL) {
+    return;
+  }
+
+  ReadOff  = 44u;
+  WriteOff = 44u;
+  while (ReadOff + 2u <= OrigLen) {
+    UINT8  Type = Src[ReadOff];
+    UINT8  Len  = Src[ReadOff + 1u];
+    if (Len < 2u || ReadOff + Len > OrigLen) {
+      FreePool (Dst);
+      return;
+    }
+    if (Type == 0x0Du) { /* EFI_ACPI_6_3_GIC_MSI_FRAME */
+      Removed++;
+    } else {
+      if (WriteOff != ReadOff) {
+        CopyMem (Dst + WriteOff, Src + ReadOff, Len);
+      }
+      WriteOff += Len;
+    }
+    ReadOff += Len;
+  }
+
+  if (Removed > 0) {
+    ((EFI_ACPI_DESCRIPTION_HEADER *)Dst)->Length = (UINT32)WriteOff;
+    Status = AcpiTable->UninstallAcpiTable (AcpiTable, TableKey);
+    if (!EFI_ERROR (Status)) {
+      Status = AcpiTable->InstallAcpiTable (AcpiTable, Dst, WriteOff, &NewKey);
+    }
+    DEBUG ((
+      DEBUG_ERROR,
+      "[Bds] AuroraBios Virtualization=Disabled -> stripped %u GICv2m MADT subtable(s) (%u -> %u, %r)\n",
+      Removed,
+      (UINT32)OrigLen,
+      (UINT32)WriteOff,
+      Status
+      ));
+  }
+
+  FreePool (Dst);
+}
+
+STATIC
+VOID
 AuroraSyncAcpiCsrt (
   IN BOOLEAN  WantCsrt
   )
@@ -1499,6 +1584,8 @@ AuroraSyncAcpiCsrt (
     }
     return;
   }
+
+  AuroraStripInstalledMadtGicMsiFrames (AcpiTable, AcpiSdt);
 
   if (HasCsrt) {
     return;
