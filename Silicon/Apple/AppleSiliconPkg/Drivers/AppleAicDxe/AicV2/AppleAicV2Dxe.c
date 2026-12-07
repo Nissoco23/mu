@@ -499,7 +499,9 @@ STATIC EFI_STATUS EFIAPI AppleAicV2CalculateRegisterOffsets(IN VOID)
         AicInfoStruct->DieStride = *ExtIntrCfgStride;
         DEBUG((DEBUG_INFO, "AIC: die stride from ADT: 0x%lx\n", AicInfoStruct->DieStride));
     }
-    AicInfoStruct->RegSize = (mAicV2EventReg - AicV2Base) + 4;
+    if (mAicVersion != APPLE_AIC_VERSION_1) {
+        AicInfoStruct->RegSize = (mAicV2EventReg - AicV2Base) + 4;
+    }
     AURORA_AIC_STAGE (0x19, AicInfoStruct->DieStride, AicInfoStruct->RegSize, 0);
     
     return EFI_SUCCESS;
@@ -847,9 +849,12 @@ VOID EFIAPI AppleAicV2ExitBootServicesEvent(
         AppleAicV2MaskInterrupt(&gHardwareInterruptAicV2Protocol, InterruptIndex);
     }
 
-    //disable the AIC controller (AICv2/v3 CONFIG.ENABLE only; AICv1 has no such bit)
+    //disable the AIC controller (AICv2/v3 CONFIG.ENABLE; on AICv1 under EL2 Aura,
+    //write 0 to virtual doorbell offset 0x14 so Aura observes ExitBootServices)
     if (mAicVersion == APPLE_AIC_VERSION_2 || mAicVersion == APPLE_AIC_VERSION_3) {
         MmioAnd32(AicV2Base + AIC_V2_CONFIG, AicConfigValue);
+    } else if (mAicVersion == APPLE_AIC_VERSION_1 && AppleAicV2TimerReflectionActive()) {
+        MmioWrite32(AicV2Base + AIC_V2_CONFIG, 0);
     }
 
 }
@@ -914,11 +919,12 @@ EFI_STATUS AppleAicV2DxeInit(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *Sys
     ));
 
     //enable the AIC. AICv2/v3 have a global CONFIG.ENABLE bit at offset 0x14;
-    //AICv1 has no such register (it is always enabled) and 0x14 is not its
-    //config-enable, so the write is skipped there.
+    //on AICv1 under EL2 Aura, write virtual doorbell 0x14 so Aura latches mu_aic_ready.
     if (mAicVersion == APPLE_AIC_VERSION_2 || mAicVersion == APPLE_AIC_VERSION_3) {
         DEBUG((DEBUG_VERBOSE, "%a: enabling AIC\n", __FUNCTION__));
         MmioOr32(AicV2Base + AIC_V2_CONFIG, AIC_V2_CFG_ENABLE);
+    } else if (mAicVersion == APPLE_AIC_VERSION_1 && AppleAicV2TimerReflectionActive()) {
+        MmioWrite32(AicV2Base + AIC_V2_CONFIG, AIC_V2_CFG_ENABLE);
     }
 
     //start from a clean state by disabling all interrupts
