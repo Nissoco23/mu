@@ -39,6 +39,25 @@
 #define J804_CPU_COUNT         12
 
 //
+// Emulated GICv2m MSI frame (carrier hv_vgic.c handle_vgic_v2m_access) for
+// PCIe MSI arbitration (SDXC GL9755). SPIs 136..151 are unowned in AIC alias.
+//
+#define J804_GIC_V2M_BASE      0x00000000FFFFF000ULL
+#define J804_GIC_V2M_SPI_BASE  136U
+#define J804_GIC_V2M_SPI_COUNT 16U
+
+//
+// Synthetic single-bus ECAM and BAR window for apcie port 2 GL9755 SDXC
+// (carrier hv_sdxc_j804.c). Synthetic 00:00.0 forwards to physical 02:00.0;
+// BAR sits 16 MiB above N1's 6 MiB window (bus 0x81000000 -> CPU 0xB81000000).
+//
+#define J804_SDXC_ECAM_BASE    0x0000000F90000000ULL
+#define J804_SDXC_BAR_BUS_BASE 0x81000000ULL
+#define J804_SDXC_BAR_BUS_MAX  0x810FFFFFULL
+#define J804_SDXC_BAR_TRA      0x0000000B00000000ULL
+#define J804_SDXC_BAR_SIZE     0x00100000ULL
+
+//
 // Timer INTIDs the carrier injects (hv_exc.c HV_GIC_TIMER_P_INTID and
 // HV_GIC_TIMER_V_INTID). Equal to T8152FamilyPkg's PcdArmArchTimerIntrNum and
 // PcdArmArchTimerVirtIntrNum.

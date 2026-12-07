@@ -185,6 +185,8 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804AudioSsdt.inf
   INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804Isp0Ssdt.inf
   INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804MesaSsdt.inf
+  INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804SdxcAcpiTables.inf
+  INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804Ane0Ssdt.inf
 !if $(J804_WINDOWS_VUART) == TRUE
   INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804Dbg2Table.inf
 !endif

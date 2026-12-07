@@ -152,6 +152,8 @@ AUDIO_SSDT_OEM_TABLE_ID = b'J804AUD0'
 ISP_SSDT_OEM_TABLE_ID = b'J804ISP0'
 MESA_SSDT_OEM_TABLE_ID = b'J804MES0'
 MESA_HID = b'NTAS00B0'
+SDXC_SSDT_OEM_TABLE_ID = b'J804SDXC'
+ANE_SSDT_OEM_TABLE_ID = b'J804ANE0'
 # DBG2's namespace string for the vUART (ASCII, NUL-terminated; ACPI 6.4 DBG2
 # Device Information structure, NamespaceString).
 DBG2_COM0 = b'\\_SB.COM0\0'
@@ -477,7 +479,9 @@ def main():
                        N1_SSDT_OEM_TABLE_ID: ('N1PC', 'TRUE', 'J804_WINDOWS_N1'),
                        AUDIO_SSDT_OEM_TABLE_ID: ('AOPA', 'TRUE', 'J804_WINDOWS_MEDIA'),
                        ISP_SSDT_OEM_TABLE_ID: ('ISP0', 'TRUE', 'J804_WINDOWS_MEDIA'),
-                       MESA_SSDT_OEM_TABLE_ID: ('MESA', 'TRUE', 'J804_WINDOWS_MEDIA')}
+                       MESA_SSDT_OEM_TABLE_ID: ('MESA', 'TRUE', 'J804_WINDOWS_MEDIA'),
+                       SDXC_SSDT_OEM_TABLE_ID: ('PCI0', 'TRUE', 'J804_WINDOWS_MEDIA'),
+                       ANE_SSDT_OEM_TABLE_ID: ('ANE0', 'TRUE', 'J804_WINDOWS_MEDIA')}
         by_id = {}
         for blob in ssdt:
             by_id.setdefault(blob[16:24], []).append(blob)
