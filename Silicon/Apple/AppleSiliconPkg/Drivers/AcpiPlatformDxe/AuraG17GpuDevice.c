@@ -286,9 +286,9 @@ AppleG17GpuTableAdmitted (
   }
 
   if (!AuraDtReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142) ||
-      !AuraDtReadU32 ("/chosen", "board-id", &Value) || (Value != 0x24))
+      !AuraDtReadU32 ("/chosen", "board-id", &Value) || ((Value != 0x24) && (Value != 0x26)))
   {
-    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: not J813; %a withheld\n", Hid));
+    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: not J813/J815; %a withheld\n", Hid));
     return FALSE;
   }
 

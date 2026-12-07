@@ -407,6 +407,7 @@ AppleApplyUsbDisabledPolicy (
   // Other platform tables retain their existing publication policy.
   if ((Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')) ||
       ((CompareMem (&Header->OemTableId, "J813", 4) != 0) &&
+       (CompareMem (&Header->OemTableId, "J815", 4) != 0) &&
        (CompareMem (&Header->OemTableId, "J516", 4) != 0)))
   {
     return EFI_SUCCESS;
@@ -504,7 +505,8 @@ AppleCpuFreqTableAdmitted (
     return FALSE;
   }
   if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
-      (CompareMem (&Table->OemTableId, "J813CPUF", 8) != 0))
+      ((CompareMem (&Table->OemTableId, "J813CPUF", 8) != 0) &&
+       (CompareMem (&Table->OemTableId, "J815CPUF", 8) != 0)))
   {
     return TRUE;
   }
@@ -529,10 +531,10 @@ AppleCpuFreqTableAdmitted (
     return FALSE;
   }
   CopyMem (&Value, Property, sizeof (Value));
-  if (Value != 0x24) {
+  if ((Value != 0x24) && (Value != 0x26)) {
     return FALSE;
   }
-  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: J813 manual ownership; publishing AURA8142\n"));
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: T8142 Air manual ownership; publishing AURA8142\n"));
   return TRUE;
 }
 
@@ -552,6 +554,7 @@ AppleMtpTableAdmitted (
   }
   if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
       ((CompareMem (&Table->OemTableId, "J813MTP", 8) != 0) &&
+       (CompareMem (&Table->OemTableId, "J815MTP", 8) != 0) &&
        (CompareMem (&Table->OemTableId, "J516MTP", 8) != 0)))
   {
     return TRUE;

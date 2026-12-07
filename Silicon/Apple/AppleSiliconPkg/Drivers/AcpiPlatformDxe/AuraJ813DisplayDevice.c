@@ -76,9 +76,9 @@ AppleJ813DisplayTableAdmitted (
   }
 
   if (!ReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142) ||
-      !ReadU32 ("/chosen", "board-id", &Value) || (Value != 0x24))
+      !ReadU32 ("/chosen", "board-id", &Value) || ((Value != 0x24) && (Value != 0x26)))
   {
-    DEBUG ((DEBUG_ERROR, "Aura J813 display: not J813; AURA8180 withheld\n"));
+    DEBUG ((DEBUG_ERROR, "Aura J813 display: not J813/J815; AURA8180 withheld\n"));
     return FALSE;
   }
 

@@ -324,6 +324,57 @@ STATIC CONST AURA_USB_BOARD_DESC  mUsbBoards[] = {
     .DartTunableRegSize   = 0x0C000U,
   },
   {
+    /* J815 (Mac17,4 / T8142 / M5, 15-inch MacBook Air) */
+    .ChipId               = 0x8142U,
+    .BoardId              = 0x26U,
+    .BoardName            = "J815",
+    .PolicyChosenProp     = NULL,
+    .MaxPorts             = 2U,
+    .MaxSections          = 64U,
+    .TypecOemTableId      = "J815TYPC",
+    .TypecHid             = "AURA8158",
+    .Usb4OemTableId       = "J815USB4",
+    .Usb4Hid              = "AURA8159",
+    .AtcPortBase          = 0x0000000400000000ULL,
+    .AtcPortStride        = 0x0000000008000000ULL,
+    .Axi2afAliasPort      = 0xFFU,
+    .Axi2afAliasIpa       = 0ULL,
+    .TypecPreHandoffMmio  = {
+      { 0x0000000388908000ULL, 0x00004000ULL }, /* NUB_SPMI_A0 */
+      { 0x0000000388280070ULL, 0x00000080ULL }, /* PMGR_NUB_USBC */
+      { 0x00000003807002C8ULL, 0x00000010ULL }, /* PMGR_ATC_COMMON */
+    },
+    .TypecPostHandoffMmio = { 0ULL, 0ULL },
+    .TypecPortWindows     = mJ813TypecPortWindows,
+    .TypecPortWindowCount = ARRAY_SIZE (mJ813TypecPortWindows),
+    .TypecIrqs            = { 591U, 0U },
+    .TypecIrqCount        = 1U,
+    .Usb4PreHandoffMmio   = {
+      { 0x0000000380780000ULL, 0x00004000ULL }, /* CIO_RESET */
+      { 0x00000003807003C8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO */
+      { 0x00000003807004D8ULL, 0x00000020ULL }, /* PMGR_ATC_CIO_SUB */
+    },
+    .Usb4PostHandoffMmio  = { 0ULL, 0ULL },
+    .Usb4PortWindows      = mJ813Usb4PortWindows,
+    .Usb4PortWindowCount  = ARRAY_SIZE (mJ813Usb4PortWindows),
+    .EcamBase             = 0x0000001C50000000ULL,
+    .EcamStride           = 0x0000000010000000ULL,
+    .EcamMapSize          = 0x01000000ULL,
+    .Usb4PortIrqs         = {
+      { 991U, 976U, 990U, 989U, 988U, 986U, 987U },
+      { 985U, 975U, 983U, 982U, 981U, 979U, 980U },
+      { 0U },
+      { 0U },
+    },
+    .Apciec0MsiGsivBase   = 950U,
+    .HasLioaTunable       = TRUE,
+    .AcioTunables         = mAcioV2Tunables,
+    .AcioTunableCount     = ARRAY_SIZE (mAcioV2Tunables),
+    .ApciecTunables       = mApciecV2Tunables,
+    .ApciecTunableCount   = ARRAY_SIZE (mApciecV2Tunables),
+    .DartTunableRegSize   = 0x0C000U,
+  },
+  {
     /* J516c (Mac15,9 / T6031 / M3 Max) */
     .ChipId               = 0x6031U,
     .BoardId              = 0x46U,
