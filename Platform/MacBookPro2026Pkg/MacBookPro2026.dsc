@@ -297,7 +297,6 @@
 
 [Components.common]
   MacBookPro2026Pkg/Applications/J804BootProbe/J804BootProbe.inf
-  AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
   T8152FamilyPkg/Drivers/J804CheckpointDxe/J804CheckpointDxe.inf
   MacBookPro2026Pkg/AcpiTables/J804AcpiTables.inf
   MacBookPro2026Pkg/Drivers/J804AcpiDxe/J804AcpiDxe.inf
