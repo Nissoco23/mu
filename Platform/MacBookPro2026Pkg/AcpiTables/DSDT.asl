@@ -43,6 +43,97 @@ DefinitionBlock ("", "DSDT", 2, "AURORA", "J804WIN", 1)
     Scope (\_SB)
     {
         //
+        // Platform-wide OSPM capabilities: advertise CPPC (bit 5) and CPPC2 (bit 6)
+        // so Windows acpi.sys / PPM binds to the _CPC tables on CPU0..CP11.
+        //
+        Method (_OSC, 4, NotSerialized)
+        {
+            CreateDWordField (Arg3, 0, STS0)
+            CreateDWordField (Arg3, 4, CAP0)
+            If ((Arg0 == ToUUID ("0811B06E-4A27-44F9-8D60-3CBBC22E7B48")))
+            {
+                If ((Arg1 == One))
+                {
+                    Local0 = (CAP0 & 0x00000060)
+                    If ((Local0 != CAP0))
+                    {
+                        STS0 |= 0x10
+                        CAP0 = Local0
+                    }
+                }
+                Else
+                {
+                    STS0 |= 0x08
+                }
+            }
+            Else
+            {
+                STS0 |= 0x04
+            }
+            Return (Arg3)
+        }
+
+        //
+        // ACPI 6.5 CPPC v3 templates backed by the carrier's dynamic DVFS page at 0xF70000000
+        // (Domain 0: ECPU0 972..2940 MHz at +0x000; Domain 1: PCPU0 1440..4788 MHz at +0x100).
+        //
+#define J804_CPPC_E \
+        Name (_PSD, Package () { Package () { 5, 0, 0, 0xFC, 6 } }) \
+        Name (_CPC, Package () { \
+            23, \
+            3, \
+            2940, \
+            2940, \
+            972, \
+            972, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 32, 0, 0xF70000000, 3) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 64, 0, 0xF70000008, 4) }, \
+            ResourceTemplate () { Register (SystemMemory, 64, 0, 0xF70000010, 4) }, \
+            ResourceTemplate () { Register (SystemMemory, 32, 0, 0xF70000018, 3) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            2940, \
+            972, \
+            2940 \
+        })
+
+#define J804_CPPC_P \
+        Name (_PSD, Package () { Package () { 5, 0, 1, 0xFC, 6 } }) \
+        Name (_CPC, Package () { \
+            23, \
+            3, \
+            4788, \
+            4788, \
+            1440, \
+            1440, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 32, 0, 0xF70000100, 3) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 64, 0, 0xF70000108, 4) }, \
+            ResourceTemplate () { Register (SystemMemory, 64, 0, 0xF70000110, 4) }, \
+            ResourceTemplate () { Register (SystemMemory, 32, 0, 0xF70000118, 3) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }, \
+            4788, \
+            1440, \
+            4788 \
+        })
+
+        //
         // E cluster: ADT cpu0..cpu5, MPIDR 0x0..0x5.
         //
         Device (CLU0)
@@ -55,36 +146,42 @@ DefinitionBlock ("", "DSDT", 2, "AURORA", "J804WIN", 1)
                 Name (_HID, "ACPI0007")
                 Name (_UID, 0)
                 Name (_STA, 0x0F)
+                J804_CPPC_E
             }
             Device (CPU1)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 1)
                 Name (_STA, 0x0F)
+                J804_CPPC_E
             }
             Device (CPU2)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 2)
                 Name (_STA, 0x0F)
+                J804_CPPC_E
             }
             Device (CPU3)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 3)
                 Name (_STA, 0x0F)
+                J804_CPPC_E
             }
             Device (CPU4)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 4)
                 Name (_STA, 0x0F)
+                J804_CPPC_E
             }
             Device (CPU5)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 5)
                 Name (_STA, 0x0F)
+                J804_CPPC_E
             }
         }
 
@@ -101,12 +198,14 @@ DefinitionBlock ("", "DSDT", 2, "AURORA", "J804WIN", 1)
                 Name (_HID, "ACPI0007")
                 Name (_UID, 6)
                 Name (_STA, 0x0F)
+                J804_CPPC_P
             }
             Device (CPU7)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 7)
                 Name (_STA, 0x0F)
+                J804_CPPC_P
             }
         }
 
@@ -123,24 +222,28 @@ DefinitionBlock ("", "DSDT", 2, "AURORA", "J804WIN", 1)
                 Name (_HID, "ACPI0007")
                 Name (_UID, 8)
                 Name (_STA, 0x0F)
+                J804_CPPC_P
             }
             Device (CPU9)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 9)
                 Name (_STA, 0x0F)
+                J804_CPPC_P
             }
             Device (CP10)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 10)
                 Name (_STA, 0x0F)
+                J804_CPPC_P
             }
             Device (CP11)
             {
                 Name (_HID, "ACPI0007")
                 Name (_UID, 11)
                 Name (_STA, 0x0F)
+                J804_CPPC_P
             }
         }
 
@@ -281,5 +384,89 @@ DefinitionBlock ("", "DSDT", 2, "AURORA", "J804WIN", 1)
             })
         }
 #endif
+
+        //
+        // T8152 (J804) SMC Power: AC Adapter (ACPI0003) & Control Method Battery (PNP0C0A)
+        // backed by the carrier's hooked MMIO page at 0xF70004000 (hv_power.c).
+        //
+        OperationRegion (PWRC, SystemMemory, 0xF70004000, 0x40)
+        Field (PWRC, DWordAcc, NoLock, Preserve)
+        {
+            PMAG, 32,
+            PACO, 32,
+            PBST, 32,
+            PBRT, 32,
+            PBRM, 32,
+            PBVT, 32,
+            PBDC, 32,
+            PBFC, 32,
+            PBDV, 32
+        }
+
+        Device (ADP1)
+        {
+            Name (_HID, "ACPI0003")
+            Name (_UID, Zero)
+            Method (_STA, 0, NotSerialized)
+            {
+                If (LEqual (PMAG, 0x50575231))
+                {
+                    Return (0x0F)
+                }
+                Return (Zero)
+            }
+            Method (_PSR, 0, NotSerialized)
+            {
+                Return (PACO)
+            }
+            Name (_PCL, Package () { \_SB })
+        }
+
+        Device (BAT0)
+        {
+            Name (_HID, EisaId ("PNP0C0A"))
+            Name (_UID, Zero)
+            Method (_STA, 0, NotSerialized)
+            {
+                If (LEqual (PMAG, 0x50575231))
+                {
+                    Return (0x1F)
+                }
+                Return (Zero)
+            }
+            Method (_BIF, 0, NotSerialized)
+            {
+                Name (BIFP, Package (0x0D)
+                {
+                    One,        // Power Unit: mAh
+                    6000,       // Design Capacity
+                    6000,       // Last Full Charge Capacity
+                    One,        // Battery Technology: Rechargeable
+                    11400,      // Design Voltage (mV)
+                    300,        // Design Capacity of Warning
+                    150,        // Design Capacity of Low
+                    One,        // Granularity 1
+                    One,        // Granularity 2
+                    "J804-BAT", // Model Number
+                    "0001",     // Serial Number
+                    "LION",     // Battery Type
+                    "Apple"     // OEM Info
+                })
+                Store (PBDC, Index (BIFP, 1))
+                Store (PBFC, Index (BIFP, 2))
+                Store (PBDV, Index (BIFP, 4))
+                Return (BIFP)
+            }
+            Method (_BST, 0, NotSerialized)
+            {
+                Name (BSTP, Package (0x04) { Zero, Zero, Zero, 11400 })
+                Store (PBST, Index (BSTP, 0))
+                Store (PBRT, Index (BSTP, 1))
+                Store (PBRM, Index (BSTP, 2))
+                Store (PBVT, Index (BSTP, 3))
+                Return (BSTP)
+            }
+            Name (_PCL, Package () { \_SB })
+        }
     }
 }

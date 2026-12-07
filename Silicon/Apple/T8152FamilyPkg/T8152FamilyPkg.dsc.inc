@@ -20,6 +20,8 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x8152
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier|"T8152"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel|"Apple M6"
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosPCoreMaxFreqMhz|4788
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosBootFreqMhz|4788
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|12
   gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|2
   # Serial library selects the DockChannel layout for this platform.

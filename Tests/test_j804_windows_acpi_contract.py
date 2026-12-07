@@ -15,8 +15,10 @@ with the EL2 carrier in Platform/MacBookPro2026Pkg/Include/J804Windows.h:
   * FADT: hardware-reduced, PSCI over SMC, PreferredPmProfile MOBILE, no
     low-power S0 idle;
   * DSDT: exactly the expected device set (three ACPI0010 clusters with
-    twelve ACPI0007 CPUs, SMC0 NTAS2032 with _STA 0 because the T8152
-    carrier denies the SMC pages, no ANS0; COM0 only in a J804_WINDOWS_VUART
+    twelve ACPI0007 CPUs carrying ACPI 6.5 CPPC v3 _PSD/_CPC and \\_SB._OSC,
+    SMC0 NTAS2032 with _STA 0 because the T8152 carrier denies the SMC pages,
+    carrier SMC Power ADP1 ACPI0003 and BAT0 PNP0C0A backed by PWRC at
+    0xF70004000, no ANS0; COM0 only in a J804_WINDOWS_VUART
     build, AHC0 only in a J804_WINDOWS_AHCI build), and none of the
     forbidden blocks (USB controllers: XHC1 is never in the DSDT, i2c1/i2c3,
     the J873 ANS mailbox page,
@@ -354,7 +356,7 @@ class J804WindowsAcpiContract(unittest.TestCase):
         devs = {d["name"]: d for d in devices(dsdt)}
         cpus = {f"CPU{i}" if i < 10 else f"CP{i}" for i in range(12)}
         flags = build_flags()
-        expected = {"CLU0", "CLU1", "CLU2", "SMC0"} | cpus
+        expected = {"CLU0", "CLU1", "CLU2", "SMC0", "ADP1", "BAT0"} | cpus
         expected |= {"ANS0"} if flags["J804_WINDOWS_ANS"] else set()
         expected |= {"COM0"} if flags["J804_WINDOWS_VUART"] else set()
         expected |= {"AHC0"} if flags["J804_WINDOWS_AHCI"] else set()
@@ -364,6 +366,20 @@ class J804WindowsAcpiContract(unittest.TestCase):
             self.assertEqual(devs[name]["_HID"], "ACPI0010")
         self.assertEqual(sorted(devs[n]["_UID"] for n in cpus), list(range(12)))
         self.assertTrue(all(devs[n]["_HID"] == "ACPI0007" for n in cpus))
+        self.assertIn(b"_OSC", dsdt, "platform _OSC advertises CPPC/CPPC2")
+        self.assertEqual(dsdt.count(b"_CPC"), 12, "each CPU carries ACPI 6.5 CPPC v3 _CPC")
+        self.assertEqual(dsdt.count(b"_PSD"), 12, "each CPU carries CPPC _PSD")
+        self.assertIn(struct.pack("<Q", 0xF70000000), dsdt, "E-cluster CPPC DVFS register base")
+        self.assertIn(struct.pack("<Q", 0xF70000100), dsdt, "P-cluster CPPC DVFS register base")
+
+        adp1 = devs["ADP1"]
+        self.assertEqual(adp1["_HID"], "ACPI0003")
+        self.assertEqual(adp1["_UID"], 0)
+        bat0 = devs["BAT0"]
+        self.assertEqual(bat0["_HID"], 0x0A0CD041, "EisaId('PNP0C0A')")
+        self.assertEqual(bat0["_UID"], 0)
+        self.assertIn(b"PWRC", dsdt, "SMC Power OperationRegion")
+        self.assertIn(struct.pack("<Q", 0xF70004000), dsdt, "SMC Power MMIO page base")
 
         smc = devs["SMC0"]
         self.assertEqual(smc["_HID"], "NTAS2032")
