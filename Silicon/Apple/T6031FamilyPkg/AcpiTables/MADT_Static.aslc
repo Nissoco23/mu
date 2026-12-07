@@ -43,6 +43,22 @@ STATIC_ASSERT (
    T6031_GICR_FRAME_SIZE * FixedPcdGet32 (PcdCoreCount) /* DiscoveryRangeLength */ \
 }
 
+#define MADT_GIC_V2M_INIT()  {                                                 \
+   EFI_ACPI_6_3_GIC_MSI_FRAME,                   /* Type */                    \
+   sizeof (EFI_ACPI_6_3_GIC_MSI_FRAME_STRUCTURE), /* Length */                 \
+   EFI_ACPI_RESERVED_WORD,                       /* Reserved1 */               \
+   0,                                            /* GicMsiFrameId */           \
+   T6031_GIC_V2M_BASE,                           /* PhysicalBaseAddress */     \
+   EFI_ACPI_6_3_SPI_COUNT_BASE_SELECT,           /* Flags */                   \
+   T6031_GIC_V2M_SPI_COUNT,                      /* SPICount */                \
+   T6031_GIC_V2M_SPI_BASE                        /* SPIBase */                 \
+}
+
+STATIC_ASSERT (
+  sizeof (EFI_ACPI_6_3_GIC_MSI_FRAME_STRUCTURE) == 24,
+  "GICv2m MADT subtable must be 24 bytes per ACPI 6.3 Table 5-60"
+  );
+
 #pragma pack (1)
 
 typedef struct {
@@ -51,17 +67,13 @@ typedef struct {
   EFI_ACPI_6_0_GIC_DISTRIBUTOR_STRUCTURE               GicDistributor;
   EFI_ACPI_6_4_GICR_STRUCTURE                          GicRedistributor;
   //
-  // No GIC ITS entry. The distributor and redistributor above are emulated by
-  // m1n1's vGIC carrier; the ITS is not -- its MMIO hook is compiled out
-  // whenever the native-AIC bridge is in use, which is every configuration this
-  // platform ships. Advertising one is not a harmless overstatement: Windows
-  // initialises every ITS the MADT lists and the first register read lands on
-  // an address with no stage-2 mapping, which ends the boot.
+  // GICv2m MSI Frame for FEAT_NV2 GICv3 boots: exposes 16 SPIs (136..151)
+  // bridged by Aura to T6031 apcie0 AIC3 MSI lines 1854..1869 so PCIe Wi-Fi,
+  // Bluetooth, and SDXC get native MSI under Hyper-V. Stripped automatically
+  // by AcpiPlatformDxe / DeviceBootManagerLib when booting bare-metal EL1
+  // with native AIC3 CSRT (HalExtAppleInterruptController owns MSIs there).
   //
-  // It is also the accurate description of the machine. Apple silicon has no
-  // GIC, MSIs are translated nowhere, and every peripheral interrupt -- PCIe
-  // included -- arrives through AIC and is bridged as a wired interrupt.
-  //
+  EFI_ACPI_6_3_GIC_MSI_FRAME_STRUCTURE                 GicMsiFrame;
 } MULTIPLE_APIC_DESCRIPTION_TABLE;
 
 #pragma pack ()
@@ -141,7 +153,8 @@ MULTIPLE_APIC_DESCRIPTION_TABLE  Madt = {
         T6031_PMU_IRQ_UNKNOWN, 0, 0, 0, 25, 0 /* GicRBase */, 1, 0),
   },
   EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT (0, T6031_GICD_CARRIER_BASE, 0, 3),
-  MADT_GICR_INIT ()
+  MADT_GICR_INIT (),
+  MADT_GIC_V2M_INIT ()
 };
 
 //

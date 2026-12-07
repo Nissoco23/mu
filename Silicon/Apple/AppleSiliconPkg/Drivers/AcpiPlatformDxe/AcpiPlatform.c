@@ -61,6 +61,58 @@
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
 
 STATIC
+VOID
+AppleAcpiStripMadtGicMsiFrames (
+  IN OUT EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN OUT UINTN                        *TableSize
+  )
+{
+  UINT8   *Bytes;
+  UINTN   ReadOff;
+  UINTN   WriteOff;
+  UINTN   OrigLen;
+  UINT32  Removed = 0;
+
+  if (Table == NULL || TableSize == NULL || *TableSize < sizeof (EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER)) {
+    return;
+  }
+
+  Bytes    = (UINT8 *)Table;
+  OrigLen  = *TableSize;
+  ReadOff  = sizeof (EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER);
+  WriteOff = ReadOff;
+
+  while (ReadOff + 2 <= OrigLen) {
+    UINT8  Type = Bytes[ReadOff];
+    UINT8  Len  = Bytes[ReadOff + 1];
+    if (Len < 2 || ReadOff + Len > OrigLen) {
+      return;
+    }
+    if (Type == EFI_ACPI_6_3_GIC_MSI_FRAME) {
+      Removed++;
+    } else {
+      if (WriteOff != ReadOff) {
+        CopyMem (Bytes + WriteOff, Bytes + ReadOff, Len);
+      }
+      WriteOff += Len;
+    }
+    ReadOff += Len;
+  }
+
+  if (Removed > 0) {
+    Table->Length = (UINT32)WriteOff;
+    *TableSize    = WriteOff;
+    DEBUG ((
+      DEBUG_ERROR,
+      "AcpiPlatformEntryPoint: bare-metal EL1 -> stripped %u GICv2m MADT subtable(s) (len %u -> %u)\n",
+      Removed,
+      (UINT32)OrigLen,
+      (UINT32)WriteOff
+      ));
+  }
+}
+
+STATIC
 BOOLEAN
 AuroraNv2IsArmed (
   VOID
@@ -795,6 +847,9 @@ AcpiPlatformEntryPoint (
           EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE)
       {
         AppleAcpiTrimMadtToAdt ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
+        if (!Nv2Armed) {
+          AppleAcpiStripMadtGicMsiFrames ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, &TableSize);
+        }
       }
 
       //

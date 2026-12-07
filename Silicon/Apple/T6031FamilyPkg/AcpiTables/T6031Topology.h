@@ -69,6 +69,18 @@
 #define T6031_GICR_FRAME_SIZE        0x0000000000020000ULL
 
 //
+// Synthetic GICv2m MSI frame emulated by Aura (hv_vgic.c) for T6031 apcie0
+// PCIe MSI delivery under FEAT_NV2 GICv3 (BCM4388 Wi-Fi/BT + GL9755 SDXC).
+// MSI_SETSPI_NS lands at 0xFFFFF040, inside DART SID-1's 16 KiB MSI page
+// (0xFFFFC000..0xFFFFFFFF) and matched by apcie0 PORT_T602X_MSIADDR.
+// SPIs [136..151] are verified unused in live J516c 27.2 ADT and within
+// T6031's 256-entry PORT_T602X_MSIMAP table.
+//
+#define T6031_GIC_V2M_BASE           0x00000000FFFFF000ULL
+#define T6031_GIC_V2M_SPI_BASE       136U
+#define T6031_GIC_V2M_SPI_COUNT      16U
+
+//
 // Architected GIC PPIs for the Windows GTDT / startup-carrier / native AIC3
 // HAL extension contract (NTASI_GIC_GTDT_VIRTUAL_LINE == 27 in
 // HalExtAppleInterruptController.c, matching T6020J414sTopology.h).
