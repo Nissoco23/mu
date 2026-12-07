@@ -50,10 +50,8 @@
   #
   # J804_WINDOWS_ANS: emits ANS0 (NTAS2004) at all. FALSE for M2/M3 (no
   #   storage); the default DSDT then names no ANS, PMGR or mailbox page.
-  # J804_WINDOWS_SMC: SMC0 (NTAS2032) _STA. FALSE: the T8152 carrier's stage
-  #   2 is an allowlist (guest RAM, carrier pages, AIC) and its ADT denylist
-  #   holds every /arm-io smc* node, so a bound SMC driver would only take
-  #   stage-2 aborts. Enable only once the carrier allowlists the SMC pages.
+  # J804_WINDOWS_SMC: Borealis SMC devices (SMCG/BAT0/SMCS/PBTN/KBL0) in DSDT.
+  #   TRUE by default so daily builds expose native Borealis SMC/battery/sensor/KBL.
   # J804_WINDOWS_VUART: the carrier offers a vUART at the uart0 address; adds
   #   the Samsung UART serial library, \_SB.COM0 and DBG2. FALSE = Null serial.
   # J804_WINDOWS_AHCI: D1, the carrier-emulated AHCI disk (J804Windows.h,
@@ -95,7 +93,7 @@
   DEFINE J804_WINDOWS_ANS = FALSE
 !endif
 !ifndef J804_WINDOWS_SMC
-  DEFINE J804_WINDOWS_SMC = FALSE
+  DEFINE J804_WINDOWS_SMC = TRUE
 !endif
 !ifndef J804_WINDOWS_VUART
   DEFINE J804_WINDOWS_VUART = FALSE
@@ -249,8 +247,13 @@
 !endif
 
 [PcdsFixedAtBuild.common]
-  # Enter the built-in shell without depending on the graphical settings UI.
-  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x83, 0xA5, 0x04, 0x7C, 0x3E, 0x9E, 0x1C, 0x4F, 0xAD, 0x65, 0xE0, 0x52, 0x68, 0xD0, 0xB4, 0xD1 }
+  # Use Aurora Silicon UEFI Setup (8F3C9A10-4D2B-4E7A-91C5-3A8E7D2F01B4)
+  # as the interactive Boot Manager Menu / Firmware Setup UI on J804.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
+  gAppleSiliconPkgTokenSpaceGuid.PcdUIApplicationFile|{ 0x10, 0x9A, 0x3C, 0x8F, 0x2B, 0x4D, 0x7A, 0x4E, 0x91, 0xC5, 0x3A, 0x8E, 0x7D, 0x2F, 0x01, 0xB4 }
+!ifdef $(AURORA_BOOT_TO_BIOS)
+  gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios|$(AURORA_BOOT_TO_BIOS)
+!endif
   gEfiMdeModulePkgTokenSpaceGuid.PcdResetOnMemoryTypeInformationChange|FALSE
   # RAM-only variables: nothing can reach the QSPI NVRAM.
   gEfiMdeModulePkgTokenSpaceGuid.PcdEmuVariableNvModeEnable|TRUE
@@ -294,9 +297,15 @@
 
 [Components.common]
   MacBookPro2026Pkg/Applications/J804BootProbe/J804BootProbe.inf
+  AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
   T8152FamilyPkg/Drivers/J804CheckpointDxe/J804CheckpointDxe.inf
   MacBookPro2026Pkg/AcpiTables/J804AcpiTables.inf
   MacBookPro2026Pkg/Drivers/J804AcpiDxe/J804AcpiDxe.inf
+  MacBookPro2026Pkg/AcpiTables/J804N1Ssdt.inf
+  MacBookPro2026Pkg/Drivers/J804N1AcpiDxe/J804N1AcpiDxe.inf
+  MacBookPro2026Pkg/AcpiTables/J804AudioSsdt.inf
+  MacBookPro2026Pkg/AcpiTables/J804Isp0Ssdt.inf
+  MacBookPro2026Pkg/Drivers/J804MediaAcpiDxe/J804MediaAcpiDxe.inf
 !if $(J804_WINDOWS_VUART) == TRUE
   MacBookPro2026Pkg/AcpiTables/J804Dbg2Table.inf
 !endif

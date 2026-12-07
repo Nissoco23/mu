@@ -33,9 +33,12 @@
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
+  AppleDTLib
   ArmHvcLib
   DebugLib
+  DxeServicesTableLib
   HobLib
+  IoLib
   MemoryAllocationLib
   BaseMemoryLib
   DevicePathLib
@@ -89,6 +92,7 @@
   gPcBdsPkgTokenSpaceGuid.PcdLowResolutionInternalShell
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectUsbKeyboardConsole
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios
   gAppleSiliconPkgTokenSpaceGuid.PcdSocAcpiTableStorageFile
 

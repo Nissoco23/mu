@@ -15,13 +15,21 @@ with the EL2 carrier in Platform/MacBookPro2026Pkg/Include/J804Windows.h:
   * FADT: hardware-reduced, PSCI over SMC, PreferredPmProfile MOBILE, no
     low-power S0 idle;
   * DSDT: exactly the expected device set (three ACPI0010 clusters with
-    twelve ACPI0007 CPUs, SMC0 NTAS2032 with _STA 0 because the T8152
-    carrier denies the SMC pages, no ANS0; COM0 only in a J804_WINDOWS_VUART
-    build, AHC0 only in a J804_WINDOWS_AHCI build), and none of the
-    forbidden blocks (USB controllers: XHC1 is never in the DSDT, i2c1/i2c3,
-    the J873 ANS mailbox page,
-    the QSPI/NVRAM controller, the PMGR SPI/QSPI power states, the DCP
-    mailbox). ANS0 checks run only on a J804_WINDOWS_ANS build.
+    twelve ACPI0007 CPUs carrying ACPI 6.5 CPPC v3 _PSD/_CPC and \\_SB._OSC,
+    Borealis native SMC hub SMCG NTAS0052 with 3-window polled _CRS, BAT0
+    NTAS0053 resource-less, SMCS AURA8155 with SMCR OperationRegion 0x80 +
+    TZ00..TZ07 + LID0 PNP0C0D, PBTN NTAS0054, KBL0 NTAS0051 with fpwm0 +
+    PS_FPWM0 + _DSD, no AOPS/AURA8156, no custom PWRC/ADP1 shim, no ANS0;
+    COM0 only in a J804_WINDOWS_VUART build, AHC0 only in a J804_WINDOWS_AHCI
+    build), and none of the forbidden blocks (USB controllers: XHC1 is never
+    in the DSDT, i2c1/i2c3, the J873 ANS mailbox page, the QSPI/NVRAM
+    controller, the PMGR SPI/QSPI power states, the DCP mailbox). ANS0 checks
+    run only on a J804_WINDOWS_ANS build.
+  * N1PC (gated Apple N1 wireless bus): platform SSDT with OEM table ID
+    AURA804N, declaring just \\_SB.N1PC: AURA8040, _UID 0, _CCA 1, _STA 0xF,
+    and the 6 J804 QWord memory ranges; installed by J804N1AcpiDxe only after
+    validating /chosen/aura,windows-n1-v1 and guarded EL2 census readbacks
+    including N1CAPS bit 1 (TLBI). Never in the DSDT.
   * AHC0 (D1, J804_WINDOWS_AHCI build): NTAS2010, _CLS 01/06/01, _CCA 1,
     _STA 0xF, one QWord memory range = the ABAR page of J804Windows.h and one
     level, active-high interrupt = J804_GSIV_AHCI.
@@ -82,6 +90,8 @@ SSDT_XHC1 = ACPI_SRC / "SsdtXhc1.asl"
 SSDT_GPU0 = ACPI_SRC / "SsdtGpu0.asl"
 SSDT_INP0 = ACPI_SRC / "SsdtInp0.asl"
 SSDT_GPU0_SCN = ACPI_SRC / "SsdtGpu0Scn.asl"
+SSDT_N1 = ACPI_SRC / "SsdtN1.asl"
+N1_HANDOFF_H = REPO / "Platform" / "MacBookPro2026Pkg" / "Include" / "J804N1Handoff.h"
 SCANOUT_HOST_TEST = REPO / "Tools" / "HostTests" / "J804ScanoutHandshake"
 GPU_HANDOFF_H = REPO / "Silicon" / "Apple" / "AppleSiliconPkg" / "Include" / "J804GpuHandoff.h"
 GPU_HOST_TEST = REPO / "Tools" / "HostTests" / "J804GpuHandoff"
@@ -354,7 +364,7 @@ class J804WindowsAcpiContract(unittest.TestCase):
         devs = {d["name"]: d for d in devices(dsdt)}
         cpus = {f"CPU{i}" if i < 10 else f"CP{i}" for i in range(12)}
         flags = build_flags()
-        expected = {"CLU0", "CLU1", "CLU2", "SMC0"} | cpus
+        expected = {"CLU0", "CLU1", "CLU2", "SMCG", "BAT0", "SMCS", "LID0", "PBTN", "KBL0"} | cpus
         expected |= {"ANS0"} if flags["J804_WINDOWS_ANS"] else set()
         expected |= {"COM0"} if flags["J804_WINDOWS_VUART"] else set()
         expected |= {"AHC0"} if flags["J804_WINDOWS_AHCI"] else set()
@@ -364,14 +374,78 @@ class J804WindowsAcpiContract(unittest.TestCase):
             self.assertEqual(devs[name]["_HID"], "ACPI0010")
         self.assertEqual(sorted(devs[n]["_UID"] for n in cpus), list(range(12)))
         self.assertTrue(all(devs[n]["_HID"] == "ACPI0007" for n in cpus))
+        self.assertIn(b"_OSC", dsdt, "platform _OSC advertises CPPC/CPPC2")
+        self.assertEqual(dsdt.count(b"_CPC"), 12, "each CPU carries ACPI 6.5 CPPC v3 _CPC")
+        self.assertEqual(dsdt.count(b"_PSD"), 12, "each CPU carries CPPC _PSD")
+        self.assertIn(struct.pack("<Q", 0xF70000000), dsdt, "E-cluster CPPC DVFS register base")
+        self.assertIn(struct.pack("<Q", 0xF70000100), dsdt, "P-cluster CPPC DVFS register base")
 
-        smc = devs["SMC0"]
-        self.assertEqual(smc["_HID"], "NTAS2032")
-        self.assertEqual(smc["_STA"], 0, "SMC0 disabled: the T8152 carrier denies the SMC pages")
-        self.assertEqual([r[1:] for r in resources(smc["_CRS"])],
-                         [(0x30C600000, 0x30C673FFF, 0x74000),
-                          (0x30DE00000, 0x30DF1FFFF, 0x120000),
-                          (0x30C710000, 0x30C713FFF, 0x4000)])
+        # Carrier-shim PWRC/ADP1 and AOP sensor hub must stay absent.
+        self.assertNotIn(b"PWRC", dsdt, "carrier PWRC shim removed in favor of Borealis SMC")
+        self.assertNotIn(struct.pack("<Q", 0xF70004000), dsdt, "no hv_power.c MMIO page")
+        self.assertNotIn(b"AURA8156", dsdt, "AOPS (AURA8156) is excluded on J804")
+        self.assertNotIn(b"NTAS2032", dsdt, "legacy SMC0 (NTAS2032) replaced by SMCG (NTAS0052)")
+
+        smcg = devs["SMCG"]
+        self.assertEqual(smcg["_HID"], "NTAS0052")
+        self.assertEqual(smcg["_UID"], 0)
+        self.assertEqual(smcg["_CCA"], 1)
+        self.assertEqual(smcg["_STA"], 0x0F)
+        smcg_res = resources(smcg["_CRS"])
+        self.assertEqual(smcg_res,
+                         [("qword", 0x30C600000, 0x30C673FFF, 0x74000),
+                          ("qword", 0x30DE00000, 0x30DF1FFFF, 0x120000),
+                          ("qword", 0x30C710000, 0x30C713FFF, 0x4000)],
+                         "SMCG 3-window ASCWrap-v8 _CRS, strictly polled (no interrupt)")
+
+        bat0 = devs["BAT0"]
+        self.assertEqual(bat0["_HID"], "NTAS0053")
+        self.assertEqual(bat0["_UID"], 0)
+        self.assertEqual(bat0["_STA"], 0x0F)
+        self.assertEqual(resources(bat0.get("_CRS", b"")), [],
+                         "BAT0 (NTAS0053) is resource-less; reaches SMC via SMCG")
+
+        smcs = devs["SMCS"]
+        self.assertEqual(smcs["_HID"], "AURA8155")
+        self.assertEqual(smcs["_UID"], 0)
+        self.assertEqual(smcs["_CCA"], 1)
+        self.assertEqual(smcs["_STA"], 0x0F)
+        self.assertIn(b"SMCR", dsdt, "SMCS OEM OperationRegion 0x80")
+
+        # ThermalZones TZ00..TZ07 (AML ThermalZoneOp 0x5B 0x85).
+        tz_names = set()
+        for match in re.finditer(rb"\x5b\x85", dsdt):
+            _, psize = pkg_length(dsdt, match.start() + 2)
+            tz_at = match.start() + 2 + psize
+            tz_names.add(dsdt[tz_at:tz_at + 4].decode("ascii", "replace"))
+        self.assertEqual(tz_names, {f"TZ0{i}" for i in range(8)},
+                         "8 native ACPI ThermalZones TZ00..TZ07 backed by SMCS")
+
+        lid0 = devs["LID0"]
+        self.assertEqual(lid0["_HID"], 0x0D0CD041, "EisaId('PNP0C0D')")
+        self.assertEqual(lid0["_UID"], 0)
+        self.assertEqual(lid0["_STA"], 0x0F)
+        self.assertIn(b"_LID", dsdt, "LID0 _LID method")
+
+        pbtn = devs["PBTN"]
+        self.assertEqual(pbtn["_HID"], "NTAS0054")
+        self.assertEqual(pbtn["_UID"], 0)
+        self.assertEqual(pbtn["_CCA"], 1)
+        self.assertEqual(pbtn["_STA"], 0x0F)
+
+        kbl0 = devs["KBL0"]
+        self.assertEqual(kbl0["_HID"], "NTAS0051")
+        self.assertEqual(kbl0["_UID"], 0)
+        self.assertEqual(kbl0["_CCA"], 1)
+        self.assertEqual(kbl0["_STA"], 0x0F)
+        self.assertEqual(resources(kbl0["_CRS"]),
+                         [("qword", 0x331040000, 0x331043FFF, 0x4000),
+                          ("qword", 0x300700C40, 0x300700C43, 0x4)],
+                         "KBL0 fpwm0 + exact 4-byte PS_FPWM0")
+        for prop in (b"ntasp,kbl-pwm-clock-hz\x00", b"ntasp,kbl-pwm-period-ns\x00",
+                     b"ntasp,kbl-max-brightness\x00", b"ntasp,preboot-owner\x00",
+                     b"ntasp,preboot-handoff-required\x00"):
+            self.assertIn(prop, dsdt, f"KBL0 _DSD property {prop.decode()}")
 
         self.assertEqual(self.h["J804_ANS_PS_REG"] & ~0x3FFF, self.h["J804_ANS_PMGR_PAGE"])
         self.assertEqual(self.h["J804_ANS_MBOX_WINDOW"] & ~0x3FFF, self.h["J804_ANS_MBOX_PAGE"])
@@ -441,10 +515,18 @@ class J804WindowsAcpiContract(unittest.TestCase):
         self.assertEqual(len(ssdts), 1, "exactly one J804INP0 SSDT in an input build")
         check_inp0_ssdt(self, ssdts[0], self.h)
 
+    def test_n1pc(self) -> None:
+        ssdts = [t for t in find_tables("SSDT") if t[16:24] == b"AURA804N"]
+        self.assertNotIn("N1PC", {d["name"] for d in devices(find_table("DSDT"))},
+                         "N1PC is never in the DSDT")
+        self.assertEqual(len(ssdts), 1, "exactly one AURA804N SSDT")
+        check_n1_ssdt(self, ssdts[0])
+
     def test_platform_ssdts(self) -> None:
         flags = build_flags()
         ids = sorted(t[16:24] for t in find_tables("SSDT"))
-        want = sorted(([b"J804XHC1"] if flags["J804_WINDOWS_USB"] else [])
+        want = sorted([b"AURA804N", b"J804AUD0", b"J804ISP0"]
+                      + ([b"J804XHC1"] if flags["J804_WINDOWS_USB"] else [])
                       + ([b"J804GPU0"] if flags["J804_WINDOWS_GPU"] else [])
                       + ([b"J804GPU0"] if flags["J804_WINDOWS_SCANOUT"] else [])
                       + ([b"J804INP0"] if flags["J804_WINDOWS_INPUT"] else []))
@@ -453,6 +535,29 @@ class J804WindowsAcpiContract(unittest.TestCase):
     def test_published_gsivs_are_legal(self) -> None:
         for key in ("J804_GSIV_XHC1", "J804_GSIV_ANS", "J804_GSIV_XHC2", "J804_GSIV_INPUT"):
             self.assertTrue(32 <= self.h[key] < 1020, key)
+
+
+def check_n1_ssdt(case: unittest.TestCase, ssdt: bytes) -> None:
+    """The gated J804 N1 SSDT: only \\_SB.N1PC (AURA8040) with 6 J804 windows."""
+    case.assertTrue(length_ok(ssdt))
+    case.assertTrue(checksum_ok(ssdt), "SSDT checksum")
+    case.assertEqual(ssdt[10:16], b"AURORA")
+    case.assertEqual(ssdt[16:24], b"AURA804N")
+    devs = {d["name"]: d for d in devices(ssdt)}
+    case.assertEqual(set(devs), {"N1PC"}, "the SSDT declares N1PC and nothing else")
+    n1pc = devs["N1PC"]
+    case.assertEqual(n1pc["_HID"], "AURA8040")
+    case.assertEqual(n1pc["_UID"], 0)
+    case.assertEqual(n1pc["_CCA"], 1)
+    case.assertEqual(n1pc["_STA"], 0x0F)
+    case.assertEqual(resources(n1pc["_CRS"]),
+                     [("qword", 0x1CB0000000, 0x1CB01FFFFF, 0x200000),
+                      ("qword", 0x388000000, 0x38801FFFF, 0x20000),
+                      ("qword", 0x388028000, 0x38802BFFF, 0x4000),
+                      ("qword", 0x38F010000, 0x38F010FFF, 0x1000),
+                      ("qword", 0x31A00000C, 0x31A00000F, 0x4),
+                      ("qword", 0xB80000000, 0xB805FFFFF, 0x600000)],
+                     "6 J804 N1 QWord memory windows, no interrupts")
 
 
 def check_xhc1_ssdt(case: unittest.TestCase, ssdt: bytes, h: dict[str, int]) -> None:
@@ -969,6 +1074,158 @@ class J804WindowsAhciContract(unittest.TestCase):
         off = off.split("  GCC:*_*_AARCH64_ASLPP_FLAGS", 1)[0]
         self.assertIn("-DJ804_WINDOWS=1 -DJ804_WINDOWS_VUART=1\n", off)
         self.assertNotIn("AHCI", off)
+
+
+class J804WindowsN1Contract(unittest.TestCase):
+    """Gated J804 Apple N1 SSDT (AURA804N / AURA8040) and J804N1AcpiDxe contract."""
+
+    def test_sources(self) -> None:
+        dsdt = (ACPI_SRC / "DSDT.asl").read_text().split("DefinitionBlock", 1)[1]
+        self.assertNotIn("N1PC", dsdt, "N1PC is never in the DSDT")
+        self.assertNotIn("AURA8040", dsdt, "AURA8040 is never in the DSDT")
+        inf = (ACPI_SRC / "J804N1Ssdt.inf").read_text()
+        guid = re.search(r"FILE_GUID = ([0-9A-F-]+)", inf).group(1)
+        driver = (REPO / "Platform" / "MacBookPro2026Pkg" / "Drivers" / "J804N1AcpiDxe"
+                  / "J804N1AcpiDxe.c").read_text()
+        g = guid.split("-")
+        c_guid = (f"0x{g[0].lower()}, 0x{g[1].lower()}, 0x{g[2].lower()}, {{ "
+                  + ", ".join(f"0x{g[3][i:i + 2].lower()}" for i in (0, 2)) + ", "
+                  + ", ".join(f"0x{g[4][i:i + 2].lower()}" for i in range(0, 12, 2)) + " }")
+        self.assertIn(c_guid, driver, "J804N1AcpiDxe installs the J804N1Ssdt FILE_GUID")
+        self.assertNotIn("MmioRead", driver, "J804N1AcpiDxe uses guarded EL2 HVC reads, never raw MMIO")
+        self.assertNotIn("MmioWrite", driver, "J804N1AcpiDxe never writes MMIO")
+        dsc = DSC.read_text()
+        self.assertIn("MacBookPro2026Pkg/AcpiTables/J804N1Ssdt.inf", dsc)
+        self.assertIn("MacBookPro2026Pkg/Drivers/J804N1AcpiDxe/J804N1AcpiDxe.inf", dsc)
+        fdf = FDF.read_text()
+        self.assertIn("MacBookPro2026Pkg/AcpiTables/J804N1Ssdt.inf", fdf)
+        self.assertIn("MacBookPro2026Pkg/Drivers/J804N1AcpiDxe/J804N1AcpiDxe.inf", fdf)
+
+    @unittest.skipUnless(shutil.which("iasl"), "needs iasl")
+    def test_ssdt_compiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["iasl", "-vs", "-p", str(Path(tmp) / "SsdtN1"), str(SSDT_N1)],
+                           check=True, capture_output=True)
+            check_n1_ssdt(self, (Path(tmp) / "SsdtN1.aml").read_bytes())
+
+    @unittest.skipUnless(shutil.which("cc"), "needs cc")
+    def test_handoff_validator(self) -> None:
+        harness = r"""
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <assert.h>
+typedef uint8_t UINT8; typedef uint16_t UINT16; typedef uint32_t UINT32; typedef uint64_t UINT64;
+typedef size_t UINTN; typedef ptrdiff_t INTN; typedef void VOID;
+#define STATIC static
+#define CONST const
+#define IN
+#define OUT
+#include "J804N1Handoff.h"
+
+struct sim {
+  unsigned reads;
+  uint32_t caps, link, rc, f0, f0_cmd, f1, f2, bar0, bar0_hi, rom;
+  uint32_t p1, p3, p4, prot, tcr, ttbr;
+  int fail_read;
+};
+static INTN sim_read32(VOID *ctx, UINT64 addr, UINT32 *val) {
+  struct sim *s = ctx;
+  s->reads++;
+  if (s->fail_read) return -1;
+  switch (addr) {
+    case J804_N1_CAPS_ADDRESS: *val = s->caps; return 0;
+    case 0x388028208ULL: *val = s->link; return 0;
+    case 0x1CB0000000ULL: *val = s->rc; return 0;
+    case 0x1CB0100000ULL: *val = s->f0; return 0;
+    case 0x1CB0100004ULL: *val = s->f0_cmd; return 0;
+    case 0x1CB0101000ULL: *val = s->f1; return 0;
+    case 0x1CB0102000ULL: *val = s->f2; return 0;
+    case 0x1CB0100010ULL: *val = s->bar0; return 0;
+    case 0x1CB0100014ULL: *val = s->bar0_hi; return 0;
+    case 0xB80008000ULL: *val = s->rom; return 0;
+    case 0x388000000ULL: *val = s->p1; return 0;
+    case 0x388000008ULL: *val = s->p3; return 0;
+    case 0x38800000CULL: *val = s->p4; return 0;
+    case 0x388000200ULL: *val = s->prot; return 0;
+    case 0x388001000ULL: *val = s->tcr; return 0;
+    case 0x388001400ULL: *val = s->ttbr; return 0;
+    default: return -1;
+  }
+}
+static void put16(uint8_t *p, uint16_t v){ p[0]=v; p[1]=v>>8; }
+static void put32(uint8_t *p, uint32_t v){ for(int i=0;i<4;i++) p[i]=v>>(8*i); }
+static void put64(uint8_t *p, uint64_t v){ put32(p,(uint32_t)v); put32(p+4,(uint32_t)(v>>32)); }
+static void make_rec(uint8_t r[128]) {
+  static const uint64_t res[6][2] = {
+    {0x1CB0000000ULL, 0x200000}, {0x388000000ULL, 0x20000},
+    {0x388028000ULL, 0x4000}, {0x38F010000ULL, 0x1000},
+    {0x31A00000CULL, 4}, {0xB80000000ULL, 0x600000}
+  };
+  memset(r, 0, 128);
+  put32(r+0, 0x4831574Eu); put16(r+4, 1); put16(r+6, 128); put32(r+8, 7);
+  put32(r+12, 0x8152); put32(r+16, 0x22); put32(r+20, 0x32354776u);
+  put16(r+24, 0x100); put16(r+26, 0x101); put16(r+28, 0x102); put16(r+30, 0);
+  for (int i=0;i<6;i++){ put64(r+32+i*16, res[i][0]); put64(r+40+i*16, res[i][1]); }
+}
+static struct sim good_sim(void) {
+  struct sim s = {0};
+  s.caps = 0x3; s.link = 1; s.rc = 0x1010106Bu;
+  s.f0 = 0x1900106Bu; s.f0_cmd = 2; s.f1 = 0xFFFFFFFFu; s.f2 = 0xFFFFFFFFu;
+  s.bar0 = 0x80000004u; s.bar0_hi = 0; s.rom = 0;
+  s.p1 = 14u << 24; s.p3 = 0x2A2A0300u; s.p4 = 16;
+  s.prot = 0; s.tcr = 0; s.ttbr = 0;
+  return s;
+}
+int main(void) {
+  uint8_t r[128];
+  struct sim s = good_sim();
+  J804_N1_READER rd = { &s, sim_read32 };
+  make_rec(r);
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == 0);
+  /* Missing TLBI cap (bit 1) must fail */
+  s = good_sim(); s.caps = 0x1;
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -3);
+  /* Bad chip must fail with 0 reads */
+  s = good_sim();
+  assert(J804N1Validate(r, 128, 0x8142, 0x22, &rd) == -1 && s.reads == 0);
+  /* Bad resource must fail with 0 reads */
+  r[33] ^= 1; s = good_sim();
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -1 && s.reads == 0);
+  make_rec(r);
+  /* BME enabled must fail */
+  s = good_sim(); s.f0_cmd = 6;
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -3);
+  /* Wrong DART PARAMS3 must fail */
+  s = good_sim(); s.p3 = 0x2A280203u;
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -3);
+  /* Locked DART or dirty SID0 TCR/TTBR must fail */
+  s = good_sim(); s.prot = 1;
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -3);
+  s = good_sim(); s.tcr = 1;
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -3);
+  s = good_sim(); s.ttbr = 1;
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -3);
+  /* Non-zero ROM stage must fail */
+  s = good_sim(); s.rom = 1;
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -3);
+  /* HVC read failure returns -2 */
+  s = good_sim(); s.fail_read = 1;
+  assert(J804N1Validate(r, 128, 0x8152, 0x22, &rd) == -2);
+  puts("J804_N1_VALIDATOR PASS");
+  return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "test_n1.c"
+            exe = Path(tmp) / "test_n1"
+            src.write_text(harness)
+            subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                            "-I", str(N1_HANDOFF_H.parent), str(src), "-o", str(exe)],
+                           check=True, capture_output=True)
+            out = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
+            self.assertIn("J804_N1_VALIDATOR PASS", out.stdout)
 
 
 class J804WindowsHandoffContract(unittest.TestCase):

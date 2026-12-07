@@ -520,26 +520,38 @@ DisplayBlt(
 
   gBS->RestoreTPL(Tpl);
 
-  // When running under Aura's BGRA->X2R10G10B10 shadow converter, EL2 converts
-  // 160 scanlines per guest WFI (paced up to 60 FPS). Flushing large full-screen
-  // draws/clears with a brief WFI burst at TPL_APPLICATION makes early Mu boot
-  // screens snap in within ~12 ms instead of crawling at the 1 Hz tick floor.
+  // When running at EL1 under Aura's BGRA->X2R10G10B10 shadow converter, EL2
+  // traps guest WFI (HCR_EL2.TWI) and converts 160 scanlines per WFI (saving
+  // guest GPRs across the trap, safe on T8152/T8142/T6031). Flushing large
+  // full-screen draws/clears with a brief WFI burst at TPL_APPLICATION makes
+  // early Mu boot screens snap in instead of crawling at the 1 Hz tick floor.
+  // Never execute bare WFI at EL2 (native J804 M1 safety).
   if (!EFI_ERROR(Status) &&
       Tpl == TPL_APPLICATION &&
       GetInterruptState() &&
       (Height * mModeScale[This->Mode->Mode]) >= 256) {
     STATIC BOOLEAN mTimerPresent = FALSE;
-    if (!mTimerPresent) {
-      VOID *TimerProto = NULL;
-      if (!EFI_ERROR(gBS->LocateProtocol(&gEfiTimerArchProtocolGuid, NULL, &TimerProto)) &&
-          TimerProto != NULL) {
-        mTimerPresent = TRUE;
+    UINT64         CurrentEl     = 0;
+
+    __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+    if (((CurrentEl >> 2) & 3) == 1) {
+      if (!mTimerPresent) {
+        VOID *TimerProto = NULL;
+        if (!EFI_ERROR(gBS->LocateProtocol(&gEfiTimerArchProtocolGuid, NULL, &TimerProto)) &&
+            TimerProto != NULL) {
+          mTimerPresent = TRUE;
+        }
       }
-    }
-    if (mTimerPresent) {
-      UINTN Pass;
-      for (Pass = 0; Pass < 12; Pass++) {
-        CpuSleep();
+      if (mTimerPresent) {
+        UINTN Passes = (mNativeHeight + 159) / 160;
+        UINTN Pass;
+        if (Passes < 12)
+          Passes = 12;
+        if (Passes > 16)
+          Passes = 16;
+        for (Pass = 0; Pass < Passes; Pass++) {
+          __asm__ volatile ("wfi" ::: "memory");
+        }
       }
     }
   }

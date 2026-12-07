@@ -44,6 +44,7 @@
   CpuLib
   DebugLib
   DevicePathLib
+  DxeServicesTableLib
   IoLib
   MemoryAllocationLib
   PcdLib
@@ -75,9 +76,11 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingDva
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingSize
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber
+  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
   gPcBdsPkgTokenSpaceGuid.PcdShellFile

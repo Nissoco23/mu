@@ -10,6 +10,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Uefi.h>
+#include <PiDxe.h>
 
 #include <DfciSystemSettingTypes.h>
 
@@ -27,14 +28,18 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/TpmPpProtocol.h>
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
+#include "../../Application/AuroraBios/AuroraMtpInput.h"
 
+#include <Library/AppleDTLib.h>
 #include <Library/ArmHvcLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/ConsoleMsgLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DeviceBootManagerLib.h>
 #include <Library/DevicePathLib.h>
+#include <Library/DxeServicesTableLib.h>
 #include <Library/HobLib.h>
+#include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/MsBootManagerSettingsLib.h>
 #include <Library/MsBootOptionsLib.h>
@@ -1156,6 +1161,177 @@ AuroraKeyRequestsBios (
   return FALSE;
 }
 
+STATIC EFI_GUID  mAuroraBdsConfigGuid = AURORA_BIOS_CONFIG_GUID_INIT;
+
+STATIC
+BOOLEAN
+AuroraM6InBitmapRequestsBios (
+  IN CONST UINT8  *Bitmap
+  )
+{
+  // USB HID Keyboard/Keypad usages: F2=0x3B, Delete=0x4C, Esc=0x29, B=0x05
+  STATIC CONST UINT8  Hotkeys[] = { 0x3Bu, 0x4Cu, 0x29u, 0x05u };
+  UINTN               I;
+
+  for (I = 0; I < ARRAY_SIZE (Hotkeys); I++) {
+    UINT8  U = Hotkeys[I];
+    if ((Bitmap[U >> 3] & (UINT8)(1u << (U & 7u))) != 0u) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+AuroraCheckJ804MailboxHotkey (
+  VOID
+  )
+{
+  UINT64                           CurrentEl = 0;
+  dt_node_t                        *Chosen;
+  CONST UINT8                      *Prop;
+  size_t                           PropLen   = 0;
+  UINT64                           Base;
+  UINT32                           Size;
+  UINT32                           Gsiv;
+  UINT32                           Features;
+  UINT32                           Version;
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
+  EFI_STATUS                       Status;
+  UINT32                           Id;
+  UINT32                           Ver;
+  UINT32                           Iter;
+  BOOLEAN                          Requested = FALSE;
+
+  if (FixedPcdGet32 (PcdAppleSocIdentifier) != 0x8152u) {
+    return FALSE;
+  }
+
+  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
+  if (((CurrentEl >> 2) & 3ULL) != 1ULL) {
+    return FALSE;
+  }
+
+  Chosen = dt_get ("/chosen");
+  if (Chosen == NULL) {
+    return FALSE;
+  }
+
+  Prop = (CONST UINT8 *)dt_node_prop (Chosen, AURORA_M6IN_ADT_PROP, &PropLen);
+  if (Prop == NULL || PropLen != AURORA_M6IN_ADT_PROP_SIZE) {
+    return FALSE;
+  }
+
+  Base     = ReadUnaligned64 ((CONST UINT64 *)(Prop + 0x00u));
+  Size     = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x08u));
+  Gsiv     = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x0Cu));
+  Features = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x10u));
+  Version  = ReadUnaligned32 ((CONST UINT32 *)(Prop + 0x14u));
+
+  if (Base != AURORA_M6IN_BASE || Size != AURORA_M6IN_SIZE ||
+      Gsiv != AURORA_M6IN_GSIV || Version != AURORA_M6IN_VERSION_MAJOR ||
+      (Features & AURORA_M6IN_FEAT_REPORTS) != AURORA_M6IN_FEAT_REPORTS ||
+      (Features & ~(AURORA_M6IN_FEAT_REPORTS | AURORA_M6IN_FEAT_SOURCES)) != 0u ||
+      (Features & AURORA_M6IN_FEAT_SOURCES) == 0u) {
+    return FALSE;
+  }
+
+  if (gDS == NULL) {
+    return FALSE;
+  }
+
+  Status = gDS->GetMemorySpaceDescriptor (Base, &Desc);
+  if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+
+  if (Desc.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
+    Status = gDS->AddMemorySpace (EfiGcdMemoryTypeMemoryMappedIo, Base, Size, EFI_MEMORY_UC);
+  } else if (Desc.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo ||
+             Desc.BaseAddress > Base ||
+             Desc.BaseAddress + Desc.Length < Base + Size) {
+    return FALSE;
+  }
+
+  if (EFI_ERROR (Status) || EFI_ERROR (gDS->SetMemorySpaceAttributes (Base, Size, EFI_MEMORY_UC))) {
+    return FALSE;
+  }
+
+  Id  = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_ID));
+  Ver = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_VERSION));
+  if (Id != AURORA_M6IN_ID_VALUE || (Ver >> 16) != AURORA_M6IN_VERSION_MAJOR) {
+    return FALSE;
+  }
+
+  // Enable polled mode briefly (0->1 latches live held keys via emit_state)
+  MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_ENABLE | AURORA_M6IN_CTRL_RESET);
+  for (Iter = 0; Iter < 8u; Iter++) {
+    UINT32  St = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_STATUS));
+    UINT32  Rl;
+    UINT8   Len;
+    UINT8   Rid;
+    UINT8   Buf[64];
+    UINT32  W;
+    if ((St & AURORA_M6IN_STATUS_PENDING) == 0u) {
+      break;
+    }
+    Rl  = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_REPORT_LEN));
+    Len = (UINT8)(Rl & 0xFFu);
+    Rid = (UINT8)((Rl >> 8) & 0xFFu);
+    if (Len > 0u && Len <= sizeof (Buf)) {
+      UINT32  Words = ((UINT32)Len + 3u) / 4u;
+      for (W = 0; W < Words; W++) {
+        UINT32  Word = MmioRead32 ((UINTN)(Base + AURORA_M6IN_REG_REPORT + W * 4u));
+        Buf[W * 4u + 0u] = (UINT8)(Word & 0xFFu);
+        Buf[W * 4u + 1u] = (UINT8)((Word >> 8) & 0xFFu);
+        Buf[W * 4u + 2u] = (UINT8)((Word >> 16) & 0xFFu);
+        Buf[W * 4u + 3u] = (UINT8)((Word >> 24) & 0xFFu);
+      }
+      if (Rid == AURORA_M6IN_RID_KEYBOARD && Len >= AURORA_M6IN_LEN_KEYBOARD) {
+        if (AuroraM6InBitmapRequestsBios (Buf + 2u)) {
+          Requested = TRUE;
+        }
+      }
+    }
+    MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_POP), 1u);
+  }
+
+  // Always reset CTRL back to 0 so Windows m6input.sys or AuroraBios starts clean
+  MmioWrite32 ((UINTN)(Base + AURORA_M6IN_REG_CTRL), AURORA_M6IN_CTRL_RESET);
+  return Requested;
+}
+
+STATIC
+BOOLEAN
+AuroraLoadNvramBiosConfig (
+  OUT AURORA_BIOS_CONFIG  *Cfg
+  )
+{
+  AURORA_BIOS_CONFIG  Tmp;
+  UINTN               Sz = sizeof (Tmp);
+
+  if (gRT == NULL) {
+    return FALSE;
+  }
+  ZeroMem (&Tmp, sizeof (Tmp));
+  if (!EFI_ERROR (gRT->GetVariable (
+                         AURORA_BIOS_CONFIG_VAR_NAME,
+                         &mAuroraBdsConfigGuid,
+                         NULL,
+                         &Sz,
+                         &Tmp
+                         )) &&
+      Sz == sizeof (Tmp) &&
+      Tmp.Magic == AURORA_BIOS_CONFIG_MAGIC &&
+      Tmp.Version == AURORA_BIOS_CONFIG_VERSION &&
+      Tmp.Crc32 == AuroraBdsCrc32 (&Tmp, OFFSET_OF (AURORA_BIOS_CONFIG, Crc32))) {
+    CopyMem (Cfg, &Tmp, sizeof (Tmp));
+    return TRUE;
+  }
+  return FALSE;
+}
+
 STATIC
 VOID
 AuroraConnectBlockIoForEsp (
@@ -1479,11 +1655,17 @@ AuroraCheckBiosBootRequest (
     }
   }
 
-  // 2. Consult persistent ESP config if present. Default BootTimeoutSec=0 keeps
-  // unattended boots instantaneous (0 ms wait).
-  if (AuroraLoadEspBiosConfig (&Cfg)) {
+  // 1b. Zero-delay check of J804 carrier I0 input mailbox for held F2/DEL/ESC/B.
+  if (AuroraCheckJ804MailboxHotkey ()) {
+    DEBUG ((DEBUG_ERROR, "[Bds] Aurora BIOS hotkey detected via J804 carrier I0 mailbox\n"));
+    return TRUE;
+  }
+
+  // 2. Consult persistent ESP config or NVRAM variable if present.
+  // Default BootTimeoutSec=0 keeps unattended boots instantaneous (0 ms wait).
+  if (AuroraLoadEspBiosConfig (&Cfg) || AuroraLoadNvramBiosConfig (&Cfg)) {
     if (Cfg.EnterBiosOnce != 0 || Cfg.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS) {
-      DEBUG ((DEBUG_INFO, "[Bds] Aurora BIOS entry requested by persistent config\n"));
+      DEBUG ((DEBUG_INFO, "[Bds] Aurora BIOS entry requested by persistent config/NVRAM\n"));
       return TRUE;
     }
     if (Cfg.BootTimeoutSec > 0 && Cfg.BootTimeoutSec <= 10) {
@@ -1501,6 +1683,9 @@ AuroraCheckBiosBootRequest (
         if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN || Key.UnicodeChar == L' ') {
           break;
         }
+      }
+      if (AuroraCheckJ804MailboxHotkey ()) {
+        return TRUE;
       }
       gBS->Stall (50000); // 50 ms poll slice
       ElapsedMs += 50;

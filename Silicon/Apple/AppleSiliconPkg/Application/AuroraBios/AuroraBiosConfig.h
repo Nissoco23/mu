@@ -171,8 +171,13 @@ typedef struct {
 
 // Live Hardware Telemetry populated at UEFI startup & updated dynamically
 typedef struct {
-  char    PlatformName[48];     // e.g. "Apple Mac17,3 (J813)"
-  char    SocName[48];          // e.g. "Apple M5 (T8142) 10-Core"
+  char    PlatformName[48];     // e.g. "Apple Mac18,1 (J804)" or "Apple Mac17,3 (J813)"
+  char    SocName[48];          // e.g. "Apple M6 (T8152) 12-Core"
+  char    SocShortName[32];     // e.g. "Apple M6 T8152"
+  char    GpuName[36];          // e.g. "Apple G18G (M6)"
+  char    StorageName[32];      // e.g. "Carrier AHCI" or "Apple ANS2"
+  char    InputBusName[32];     // e.g. "Carrier I0 Mailbox" or "DockChannel CH1"
+  char    DisplayPanelName[32]; // e.g. "DCP Retina 120Hz" or "DCP Retina 60Hz"
   char    FirmwareVersion[48];  // e.g. "Aurora Mu 2026"
   UINT32  CpuCores;
   UINT64  TotalRamMiB;
@@ -180,6 +185,7 @@ typedef struct {
   UINT32  GopHeight;
   UINT32  GopBpp;
   BOOLEAN GpuPoolActive;
+  UINT32  GpuPoolMiB;
   UINT32  StorageDeviceCount;
   UINT64  PrimaryDiskGiB;
   BOOLEAN EspConfigFound;
