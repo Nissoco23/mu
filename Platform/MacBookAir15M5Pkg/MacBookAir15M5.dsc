@@ -299,3 +299,10 @@ AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
   MdeModulePkg/Bus/Ata/AtaBusDxe/AtaBusDxe.inf
   J815BoardPkg/Drivers/J815AhciDxe/J815AhciDxe.inf
 !endif
+
+# Runtime drivers execute in OS kernel virtual address space after
+# SetVirtualAddressMap(); silence UART MMIO (physical 0x3a5200000) in all
+# DXE_RUNTIME_DRIVER images in both DEBUG and RELEASE builds.
+[LibraryClasses.common.DXE_RUNTIME_DRIVER]
+  DebugLib|MdePkg/Library/BaseDebugLibNull/BaseDebugLibNull.inf
+  SerialPortLib|MdePkg/Library/BaseSerialPortLibNull/BaseSerialPortLibNull.inf
