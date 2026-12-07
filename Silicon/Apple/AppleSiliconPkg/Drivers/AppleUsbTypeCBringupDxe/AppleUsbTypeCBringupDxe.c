@@ -280,7 +280,8 @@
 #define USB_DART_T8110_TTBR_BASE              0x1400
 #define USB_DART_T8110_TTBR_VALID             BIT0
 
-STATIC EFI_STATUS UsbDartVerifyControllerBypass(IN UINT32 PortIndex) {
+STATIC EFI_STATUS UsbDartVerifyControllerBypass(IN UINT32 PortIndex,
+                                                OUT BOOLEAN *IsT8020Out) {
   CHAR8      NodeName[31];
   dt_node_t  *DartNode;
   CHAR8      *Compatible;
@@ -288,6 +289,10 @@ STATIC EFI_STATUS UsbDartVerifyControllerBypass(IN UINT32 PortIndex) {
   UINT32     Nsid;
   UINT32     TcrBase;
   UINT32     ExpectedTcr;
+
+  if (IsT8020Out != NULL) {
+    *IsT8020Out = FALSE;
+  }
 
   AsciiSPrint(NodeName, ARRAY_SIZE(NodeName), "dart-usb%d", PortIndex);
   DartNode = dt_get(NodeName);
@@ -308,6 +313,9 @@ STATIC EFI_STATUS UsbDartVerifyControllerBypass(IN UINT32 PortIndex) {
     ExpectedTcr = USB_DART_T8110_TCR_BYPASS;
   } else if (AsciiStrCmp(Compatible, "dart,t6000") == 0 ||
              AsciiStrCmp(Compatible, "dart,t8020") == 0) {
+    if (IsT8020Out != NULL && AsciiStrCmp(Compatible, "dart,t8020") == 0) {
+      *IsT8020Out = TRUE;
+    }
     Nsid = USB_DART_T8020_NSID;
     TcrBase = USB_DART_T8020_TCR_BASE;
     ExpectedTcr = USB_DART_T8020_TCR_BYPASS;
@@ -398,7 +406,8 @@ STATIC VOID AtcPhyHoldDwc3Reset(IN UINTN PipeHandler) {
 
 STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
                                              OUT UINTN *PipeHandlerOut,
-                                             OUT UINTN *Usb2PhyOut) {
+                                             OUT UINTN *Usb2PhyOut,
+                                             OUT BOOLEAN *IsT8020Out) {
   CHAR8      NodeName[31];
   dt_node_t  *DrdNode;
   dt_node_t  *PhyNode;
@@ -407,7 +416,7 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
   UINT32     Aon;
   EFI_STATUS Status;
 
-  Status = UsbDartVerifyControllerBypass(PortIndex);
+  Status = UsbDartVerifyControllerBypass(PortIndex, IsT8020Out);
   if (EFI_ERROR(Status)) {
     return Status;
   }
@@ -481,11 +490,13 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
 // boundary so the stateful eUSB2 repeater stays synchronized with DWC3.
 //
 STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
-                                                    IN UINTN Usb2Phy) {
+                                                    IN UINTN Usb2Phy,
+                                                    IN BOOLEAN IsT8020) {
   UINT32 Ctl;
+  UINT32 SigBits = ATCPHY_USB2PHY_SIG_VBUS |
+                   (IsT8020 ? ATCPHY_USB2PHY_SIG_HOST : 0u);
 
-  MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG,
-           ATCPHY_USB2PHY_SIG_VBUS | ATCPHY_USB2PHY_SIG_HOST);
+  MmioOr32(Usb2Phy + ATCPHY_USB2PHY_SIG, SigBits);
   MicroSecondDelay(10);
   MmioAnd32(Usb2Phy + ATCPHY_USB2PHY_CTL, ~(UINT32)ATCPHY_USB2PHY_CTL_SIDDQ);
   MicroSecondDelay(10);
@@ -1262,6 +1273,7 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   UINT32 Usb2PhyCfgReg;
   UINTN PipeHandler;
   UINTN Usb2Phy;
+  BOOLEAN IsT8020 = FALSE;
   //
   // PHY reset/clock is brought up by iBoot, no need to do it here.
   //
@@ -1274,14 +1286,14 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   // instances before this helper releases it.  Release happens immediately
   // before generic DWC3 core init and is reasserted if that init fails.
   //
-  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy);
+  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &IsT8020);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "reset/DART handoff failed: %r\n", PortIndex, Status));
     return Status;
   }
 
-  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy);
+  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, IsT8020);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "USB2 PHY power-on failed: %r\n", PortIndex, Status));

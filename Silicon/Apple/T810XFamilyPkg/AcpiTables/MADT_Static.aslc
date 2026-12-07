@@ -24,8 +24,9 @@
 #include <IndustryStandard/Acpi63.h>
 #include <Acpi/AcpiHeader.h>
 
-#define T810X_GICD_CARRIER_BASE 0xF00000000ULL
-#define T810X_GICR_CARRIER_BASE 0xF10000000ULL
+#ifndef T810X_MADT_OMIT_GIC_ITS
+#define ITS_COUNT 1
+#endif
 
 //
 // pulled from mu_tiano_platforms, since there's no equivalent GICR initializer.
@@ -34,9 +35,22 @@
    EFI_ACPI_6_4_GICR,                        /* Type */                        \
    sizeof (EFI_ACPI_6_4_GICR_STRUCTURE),     /* Length */                      \
    EFI_ACPI_RESERVED_WORD,                   /* Reserved */                    \
-   T810X_GICR_CARRIER_BASE,                  /* DiscoveryRangeBaseAddress */   \
+   FixedPcdGet64 (PcdGicRedistributorsBase), /* DiscoveryRangeBaseAddress */   \
    0x20000 * FixedPcdGet32(PcdCoreCount)     /* DiscoveryRangeLength */        \
 }
+
+#ifndef T810X_MADT_OMIT_GIC_ITS
+#define MADT_GIC_ITS_INIT(GicItsId, GicItsBase)  {                                 \
+    {                                                                              \
+        EFI_ACPI_6_4_GIC_ITS,                 /* Type */                           \
+        sizeof (EFI_ACPI_6_4_GIC_ITS_STRUCTURE),                                   \
+        EFI_ACPI_RESERVED_WORD,               /* Reserved */                       \
+        GicItsId,                             /* GicItsId */                       \
+        GicItsBase,                           /* PhysicalBaseAddress */            \
+        EFI_ACPI_RESERVED_DWORD               /* DiscoveryRangeLength */           \
+    }                                                                              \
+}
+#endif
 
 #pragma pack (1)
 
@@ -45,6 +59,9 @@ EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER   Header;
 EFI_ACPI_6_3_GIC_STRUCTURE                            GicInterfaces[FixedPcdGet32 (PcdCoreCount)];
 EFI_ACPI_6_0_GIC_DISTRIBUTOR_STRUCTURE                GicDistributor;
 EFI_ACPI_6_4_GICR_STRUCTURE                           GicRedistributor;
+#ifndef T810X_MADT_OMIT_GIC_ITS
+EFI_ACPI_6_4_GIC_ITS_STRUCTURE                        GicIts[ITS_COUNT];
+#endif
 } MULTIPLE_APIC_DESCRIPTION_TABLE;
 
 #pragma pack ()
@@ -95,10 +112,15 @@ MULTIPLE_APIC_DESCRIPTION_TABLE Madt = {
         7, 7, GET_MPIDR(0, 1, 1, 3),  EFI_ACPI_6_3_GIC_ENABLED, 38, 0,
         0, 0, 25, 0 /* GicRBase */, 0, 0),
 },
-EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT(0, T810X_GICD_CARRIER_BASE, 0, 3),
+EFI_ACPI_6_0_GIC_DISTRIBUTOR_INIT(0, FixedPcdGet64 (PcdGicDistributorBase), 0, 3),
 // Format: EFI_ACPI_6_3_GIC_MSI_FRAME_INIT(GicMsiFrameId, PhysicalBaseAddress, Flags, SPICount, SPIBase)
 
+#ifndef T810X_MADT_OMIT_GIC_ITS
+MADT_GICR_INIT(),
+MADT_GIC_ITS_INIT(0, 0xF20000000)
+#else
 MADT_GICR_INIT()
+#endif
 };
 
 //

@@ -807,7 +807,7 @@ MsBootPolicyEntry (
         }
 
         Status = SelectAndBootDevice (&gEfiSimpleFileSystemProtocolGuid, FilterNoUSB, ForcedLoaderPath);
-        if (ExplicitSddBoot && EFI_ERROR (Status)) {
+        if (ExplicitSddBoot && (Status == EFI_NOT_FOUND)) {
           // A platform without a pre-published internal filesystem still
           // needs the generic connection path.  Keep that fallback isolated
           // from the normal AppleANS handoff path.

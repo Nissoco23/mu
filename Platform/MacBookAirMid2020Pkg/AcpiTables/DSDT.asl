@@ -152,8 +152,8 @@
                 NonCacheable,         // Cacheable
                 ReadWrite,            // ReadAndWrite
                 0x0000000000000000,   // AddressGranularity - GRA
-                0x235200000,          // AddressMinimum - MIN (T8103 uart0)
-                0x235200FFF,          // AddressMaximum - MAX
+                FixedPcdGet64(PcdAppleUartBase),   // AddressMinimum - MIN
+                (FixedPcdGet64(PcdAppleUartBase) + 0xFFF),   // AddressMaximum - MAX
                 0x0000000000000000,   // AddressTranslation - TRA
                 0x0000000000001000    // RangeLength - LEN
                 )
