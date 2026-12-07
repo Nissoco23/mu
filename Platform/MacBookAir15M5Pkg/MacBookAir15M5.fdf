@@ -137,6 +137,13 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
 
   !include AppleSiliconPkg/AppleSiliconFvMain.fdf.inc
 
+!if $(NTASI_ENABLE_CARRIER_AHCI) == TRUE
+  INF MdeModulePkg/Bus/Pci/SataControllerDxe/SataControllerDxe.inf
+  INF MdeModulePkg/Bus/Ata/AtaAtapiPassThru/AtaAtapiPassThru.inf
+  INF MdeModulePkg/Bus/Ata/AtaBusDxe/AtaBusDxe.inf
+  INF J815BoardPkg/Drivers/J815AhciDxe/J815AhciDxe.inf
+!endif
+
   #Main DXE core
 
   #

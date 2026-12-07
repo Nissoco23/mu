@@ -47,6 +47,7 @@
   # BLD_* variables in Tools/build-j813-windows-native.sh.
   #
   DEFINE NTASI_ENABLE_ANS = FALSE
+  DEFINE NTASI_ENABLE_CARRIER_AHCI = FALSE
   DEFINE NTASI_ANS_DXE_BRINGUP = FALSE
   DEFINE NTASI_ANS_PUBLISH_BLOCK_IO = FALSE
   DEFINE NTASI_ANS_PRESERVE_FOR_OS = FALSE
@@ -95,6 +96,10 @@
   GCC:*_*_AARCH64_PP_FLAGS = -DNTASI_J813_EL2_SYSREG_ASSIST=1
   #*_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS
 
+
+!if $(NTASI_ENABLE_CARRIER_AHCI) == TRUE
+  GCC:*_*_AARCH64_ASLPP_FLAGS = -DNTASI_J815_CARRIER_AHCI=1
+!endif
 
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleN1BusHandoff|$(NTASI_ENABLE_N1_BUS)
@@ -285,4 +290,12 @@ AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
 !if $(NTASI_AURA_WINDOWS) == TRUE
   [LibraryClasses.AARCH64]
     CpuExceptionHandlerLib|AppleSiliconPkg/Library/AuraArmExceptionLib/AuraArmExceptionLib.inf
+!endif
+
+!if $(NTASI_ENABLE_CARRIER_AHCI) == TRUE
+[Components.common]
+  MdeModulePkg/Bus/Pci/SataControllerDxe/SataControllerDxe.inf
+  MdeModulePkg/Bus/Ata/AtaAtapiPassThru/AtaAtapiPassThru.inf
+  MdeModulePkg/Bus/Ata/AtaBusDxe/AtaBusDxe.inf
+  J815BoardPkg/Drivers/J815AhciDxe/J815AhciDxe.inf
 !endif
