@@ -19,7 +19,11 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Guid/MsBootMenuGuid.h>
 #include <Guid/DfciPacketHeader.h>
 
+#include <IndustryStandard/Acpi.h>
+#include <Protocol/AcpiSystemDescriptionTable.h>
+#include <Protocol/AcpiTable.h>
 #include <Protocol/BlockIo.h>
+#include <Protocol/FirmwareVolume2.h>
 #include <Protocol/OnScreenKeyboard.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/TpmPpProtocol.h>
@@ -1448,41 +1452,180 @@ AuroraLoadBiosConfig (
 
 STATIC
 VOID
+AuroraSyncAcpiCsrt (
+  IN BOOLEAN  WantCsrt
+  )
+{
+  EFI_STATUS                   Status;
+  EFI_ACPI_TABLE_PROTOCOL      *AcpiTable = NULL;
+  EFI_ACPI_SDT_PROTOCOL        *AcpiSdt   = NULL;
+  EFI_ACPI_SDT_HEADER          *TableHdr  = NULL;
+  EFI_ACPI_TABLE_VERSION       Version;
+  UINTN                        TableKey   = 0;
+  UINTN                        Index      = 0;
+  BOOLEAN                      HasCsrt    = FALSE;
+  UINTN                        CsrtKey    = 0;
+
+  Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable);
+  if (EFI_ERROR (Status) || AcpiTable == NULL) {
+    return;
+  }
+
+  Status = gBS->LocateProtocol (&gEfiAcpiSdtProtocolGuid, NULL, (VOID **)&AcpiSdt);
+  if (!EFI_ERROR (Status) && AcpiSdt != NULL) {
+    for (Index = 0; ; Index++) {
+      TableHdr = NULL;
+      TableKey = 0;
+      Status = AcpiSdt->GetAcpiTable (Index, &TableHdr, &Version, &TableKey);
+      if (EFI_ERROR (Status)) {
+        break;
+      }
+      if (TableHdr != NULL && TableHdr->Signature == SIGNATURE_32 ('C', 'S', 'R', 'T')) {
+        HasCsrt = TRUE;
+        CsrtKey = TableKey;
+        break;
+      }
+    }
+  }
+
+  if (!WantCsrt) {
+    if (HasCsrt) {
+      Status = AcpiTable->UninstallAcpiTable (AcpiTable, CsrtKey);
+      DEBUG ((
+        DEBUG_ERROR,
+        "[Bds] AuroraBios Virtualization=Enabled -> removed CSRT table for Hyper-V GICv3 (%r)\n",
+        Status
+        ));
+    }
+    return;
+  }
+
+  if (HasCsrt) {
+    return;
+  }
+
+  // Load the SoC CSRT table from PcdSocAcpiTableStorageFile and install it so
+  // Windows binds HalExtAppleInterruptController (AicHal) to native AIC3.
+  {
+    EFI_HANDLE  *FvHandles = NULL;
+    UINTN       FvCount    = 0;
+    UINTN       FvIdx;
+    CONST EFI_GUID  *AcpiFileGuid = (CONST EFI_GUID *)PcdGetPtr (PcdSocAcpiTableStorageFile);
+
+    if (AcpiFileGuid == NULL) {
+      return;
+    }
+
+    Status = gBS->LocateHandleBuffer (
+                    ByProtocol,
+                    &gEfiFirmwareVolume2ProtocolGuid,
+                    NULL,
+                    &FvCount,
+                    &FvHandles
+                    );
+    if (EFI_ERROR (Status) || FvCount == 0 || FvHandles == NULL) {
+      return;
+    }
+
+    for (FvIdx = 0; FvIdx < FvCount && !HasCsrt; FvIdx++) {
+      EFI_FIRMWARE_VOLUME2_PROTOCOL  *Fv = NULL;
+      UINTN                          Instance;
+
+      if (EFI_ERROR (gBS->HandleProtocol (FvHandles[FvIdx], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv)) ||
+          Fv == NULL) {
+        continue;
+      }
+
+      for (Instance = 0; ; Instance++) {
+        VOID    *Buffer = NULL;
+        UINTN   Size    = 0;
+        UINT32  Auth    = 0;
+
+        Status = Fv->ReadSection (
+                       Fv,
+                       AcpiFileGuid,
+                       EFI_SECTION_RAW,
+                       Instance,
+                       &Buffer,
+                       &Size,
+                       &Auth
+                       );
+        if (EFI_ERROR (Status) || Buffer == NULL) {
+          break;
+        }
+
+        if (Size >= sizeof (EFI_ACPI_DESCRIPTION_HEADER)) {
+          EFI_ACPI_DESCRIPTION_HEADER  *Hdr = (EFI_ACPI_DESCRIPTION_HEADER *)Buffer;
+          if (Hdr->Signature == SIGNATURE_32 ('C', 'S', 'R', 'T')) {
+            UINTN       NewKey = 0;
+            EFI_STATUS  InstSt = AcpiTable->InstallAcpiTable (AcpiTable, Buffer, Size, &NewKey);
+            DEBUG ((
+              DEBUG_ERROR,
+              "[Bds] AuroraBios Virtualization=Disabled -> installed native AIC3 CSRT table (size=%u, %r)\n",
+              (UINT32)Size,
+              InstSt
+              ));
+            HasCsrt = !EFI_ERROR (InstSt);
+            FreePool (Buffer);
+            break;
+          }
+        }
+        FreePool (Buffer);
+      }
+    }
+
+    FreePool (FvHandles);
+  }
+}
+
+STATIC
+VOID
 AuroraApplyVirtualizationPolicy (
   VOID
   )
 {
   AURORA_BIOS_CONFIG  Cfg;
   ARM_HVC_ARGS        Call;
-
-  if (!AuroraLoadBiosConfig (&Cfg)) {
-    return;
-  }
-
-  if (Cfg.VirtualizationEnable != 0u) {
-    DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios Virtualization=Enabled -> keeping FEAT_NV2 Virtual EL2\n"));
-    return;
-  }
+  BOOLEAN             HaveCfg;
+  BOOLEAN             Nv2Armed = FALSE;
 
   ZeroMem (&Call, sizeof (Call));
   Call.Arg0 = AURORA_NV2_CTL_MAGIC;
   Call.Arg1 = AURORA_NV2_CTL_OP_QUERY;
   ArmCallHvc (&Call);
-  if (Call.Arg0 != AURORA_NV2_CTL_ACK || (Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) == 0ULL) {
-    DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios Virtualization=Disabled (already at EL1)\n"));
+  if (Call.Arg0 == AURORA_NV2_CTL_ACK &&
+      (Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0ULL) {
+    Nv2Armed = TRUE;
+  }
+
+  HaveCfg = AuroraLoadBiosConfig (&Cfg);
+  if (!HaveCfg || Cfg.VirtualizationEnable != 0u) {
+    if (Nv2Armed) {
+      DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios Virtualization=Enabled -> keeping FEAT_NV2 Virtual EL2\n"));
+    }
+    AuroraSyncAcpiCsrt (!Nv2Armed);
     return;
   }
 
-  ZeroMem (&Call, sizeof (Call));
-  Call.Arg0 = AURORA_NV2_CTL_MAGIC;
-  Call.Arg1 = AURORA_NV2_CTL_OP_DISARM;
-  ArmCallHvc (&Call);
-  DEBUG ((
-    DEBUG_ERROR,
-    "[Bds] AuroraBios Virtualization=Disabled -> disarmed FEAT_NV2 (ack=0x%lx rc=%lu)\n",
-    (UINT64)Call.Arg0,
-    (UINT64)Call.Arg1
-    ));
+  if (Nv2Armed) {
+    ZeroMem (&Call, sizeof (Call));
+    Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+    Call.Arg1 = AURORA_NV2_CTL_OP_DISARM;
+    ArmCallHvc (&Call);
+    DEBUG ((
+      DEBUG_ERROR,
+      "[Bds] AuroraBios Virtualization=Disabled -> disarmed FEAT_NV2 (ack=0x%lx rc=%lu)\n",
+      (UINT64)Call.Arg0,
+      (UINT64)Call.Arg1
+      ));
+    if (Call.Arg0 == AURORA_NV2_CTL_ACK && Call.Arg1 == 0ULL) {
+      Nv2Armed = FALSE;
+    }
+  } else {
+    DEBUG ((DEBUG_ERROR, "[Bds] AuroraBios Virtualization=Disabled (already at EL1)\n"));
+  }
+
+  AuroraSyncAcpiCsrt (!Nv2Armed);
 }
 
 STATIC

@@ -154,7 +154,7 @@ LoadConfigFromEsp (
 
     {
       EFI_FILE_PROTOCOL  *EfiDir = NULL;
-      if (!EFI_ERROR (Root->Open (Root, &EfiDir, L"\\EFI", EFI_FILE_MODE_READ, 0)) && EfiDir != NULL) {
+      if (!EFI_ERROR (Root->Open (Root, &EfiDir, L"\\EFI", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && EfiDir != NULL) {
         *EspWritable = TRUE;
         EfiDir->Close (EfiDir);
       }
@@ -343,10 +343,16 @@ SaveBiosConfig (
          );
 
   EspSt = SaveConfigToEsp (&Host->State.Config);
+  Host->State.Info.EspWritable = !EFI_ERROR (EspSt);
   if (!EFI_ERROR (EspSt)) {
     Host->State.Info.EspConfigFound = TRUE;
-    Host->State.Info.EspWritable    = TRUE;
   }
+  DEBUG ((
+    DEBUG_ERROR,
+    "[AURORA SETUP] Saved config: Virt=%u EspSt=%r\r\n",
+    Host->State.Config.VirtualizationEnable,
+    EspSt
+    ));
   CommitBootOrderVariable (Host);
   CopyMem (&Host->State.SavedConfig, &Host->State.Config, sizeof (AURORA_BIOS_CONFIG));
 }

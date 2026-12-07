@@ -377,22 +377,14 @@ RETURN_STATUS EFIAPI SerialPortSetAttributes(
         *BaudRate = FixedPcdGet64(PcdUartDefaultBaudRate);
     }
     if (ReceiveFifoDepth != NULL) {
-#if SILICON_PLATFORM == 8152
         *ReceiveFifoDepth = 1;
-#else
-        *ReceiveFifoDepth = 0;
-#endif
     }
     if (Timeout != NULL) {
-#if SILICON_PLATFORM == 8152
         // SerialDxe never polls when its resolved timeout is zero. Preserve
         // explicit requests and resolve the UEFI "use default" value here.
         if (*Timeout == 0) {
             *Timeout = 1000;
         }
-#else
-        *Timeout = 0;
-#endif
     }
     if (Parity != NULL) {
         *Parity = (EFI_PARITY_TYPE)FixedPcdGet8(PcdUartDefaultParity);

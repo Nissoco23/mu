@@ -38,7 +38,7 @@
   #
   gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|19
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|17
-  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20
+  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|26
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|3
 
@@ -67,6 +67,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0x391200000
 
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0x6031
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase|0x10100000000
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
 
   #

@@ -8,6 +8,7 @@
 #include <Uefi.h>
 
 #include <Guid/EventGroup.h>
+#include <Guid/Gpt.h>
 #if !defined (APPLE_ANS_QEMU_TEST)
 #include <Guid/AppleFdInfoHob.h>
 #include <Library/AppleDTLib.h>
@@ -255,6 +256,11 @@ typedef struct {
   APPLE_ANS_DEVICE_PATH             DevicePath;
   APPLE_ANS_GPT_PARTITION           GptPartitions[APPLE_ANS_MAX_GPT_PARTITIONS];
   UINTN                             GptPartitionCount;
+  UINT64                            EspWriteStartLba[8];
+  UINT64                            EspWriteEndLba[8];
+  UINTN                             EspWriteRangeCount;
+  BOOLEAN                           WriteOccurred;
+  BOOLEAN                           WriteRejectLogged;
   UINT32                            PartitionReadSeen;
   UINT32                            TracedReadErrors;
   BOOLEAN                           ReadAttributionArmed;
@@ -1501,6 +1507,130 @@ AnsReadBlocks (
   return Status;
 }
 
+STATIC BOOLEAN
+AnsLbaRangeInEsp (
+  IN CONST APPLE_ANS_DEVICE  *Device,
+  IN UINT64                  Lba,
+  IN UINTN                   Blocks
+  )
+{
+  UINTN  Index;
+
+  if ((Device == NULL) || (Blocks == 0) || (Device->EspWriteRangeCount == 0)) {
+    return FALSE;
+  }
+
+  for (Index = 0; Index < Device->EspWriteRangeCount; Index++) {
+    UINT64  Start = Device->EspWriteStartLba[Index];
+    UINT64  End   = Device->EspWriteEndLba[Index];
+    if ((Lba >= Start) && (Lba <= End) && ((UINT64)Blocks <= (End - Lba + 1ULL))) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC VOID
+AnsScanEspWriteRanges (
+  IN OUT APPLE_ANS_DEVICE  *Device
+  )
+{
+  UINT32                      BlockSize;
+  UINT64                      BlockCount;
+  UINT8                       *BlockBuf = NULL;
+  UINT8                       *EntryBuf = NULL;
+  EFI_PARTITION_TABLE_HEADER  *Hdr;
+  UINTN                       EntryBytes;
+  UINTN                       EntryBlocks;
+  UINTN                       Index;
+
+  Device->EspWriteRangeCount = 0;
+  BlockSize  = Device->BlockDevice.media.block_size;
+  BlockCount = Device->BlockDevice.media.block_count;
+  if ((BlockSize < 512u) || (BlockSize > 16384u) || (BlockCount < 4ULL)) {
+    return;
+  }
+
+  BlockBuf = AllocateZeroPool (BlockSize);
+  if (BlockBuf == NULL) {
+    return;
+  }
+
+  if (ntasi_ans_block_read (&Device->BlockDevice, 1ULL, 1ULL, BlockBuf, BlockSize) != 0) {
+    FreePool (BlockBuf);
+    return;
+  }
+
+  Hdr = (EFI_PARTITION_TABLE_HEADER *)BlockBuf;
+  if ((Hdr->Header.Signature != EFI_PTAB_HEADER_ID) ||
+      (Hdr->SizeOfPartitionEntry < sizeof (EFI_PARTITION_ENTRY)) ||
+      (Hdr->SizeOfPartitionEntry > 1024u) ||
+      (Hdr->NumberOfPartitionEntries == 0u) ||
+      (Hdr->NumberOfPartitionEntries > 512u) ||
+      (Hdr->PartitionEntryLBA < 2ULL) ||
+      (Hdr->FirstUsableLBA < 2ULL) ||
+      (Hdr->FirstUsableLBA > Hdr->LastUsableLBA) ||
+      (Hdr->LastUsableLBA >= BlockCount))
+  {
+    FreePool (BlockBuf);
+    return;
+  }
+
+  EntryBytes  = (UINTN)Hdr->NumberOfPartitionEntries * (UINTN)Hdr->SizeOfPartitionEntry;
+  EntryBlocks = (EntryBytes + BlockSize - 1u) / BlockSize;
+  if ((EntryBlocks == 0u) || (EntryBlocks > 16u) ||
+      (Hdr->PartitionEntryLBA + EntryBlocks > BlockCount))
+  {
+    FreePool (BlockBuf);
+    return;
+  }
+
+  EntryBuf = AllocateZeroPool (EntryBlocks * BlockSize);
+  if (EntryBuf == NULL) {
+    FreePool (BlockBuf);
+    return;
+  }
+
+  if (ntasi_ans_block_read (
+        &Device->BlockDevice,
+        Hdr->PartitionEntryLBA,
+        EntryBlocks,
+        EntryBuf,
+        EntryBlocks * BlockSize
+        ) == 0)
+  {
+    for (Index = 0; Index < Hdr->NumberOfPartitionEntries; Index++) {
+      EFI_PARTITION_ENTRY  *Entry;
+      Entry = (EFI_PARTITION_ENTRY *)(EntryBuf + Index * Hdr->SizeOfPartitionEntry);
+      if (!CompareGuid (&Entry->PartitionTypeGUID, &gEfiPartTypeSystemPartGuid)) {
+        continue;
+      }
+      if ((Entry->StartingLBA < Hdr->FirstUsableLBA) ||
+          (Entry->EndingLBA < Entry->StartingLBA) ||
+          (Entry->EndingLBA > Hdr->LastUsableLBA))
+      {
+        continue;
+      }
+      if (Device->EspWriteRangeCount < ARRAY_SIZE (Device->EspWriteStartLba)) {
+        Device->EspWriteStartLba[Device->EspWriteRangeCount] = Entry->StartingLBA;
+        Device->EspWriteEndLba[Device->EspWriteRangeCount]   = Entry->EndingLBA;
+        Device->EspWriteRangeCount++;
+        ANS_DEBUG ((
+          DEBUG_INFO,
+          "AppleANS: ESP write allowlist #%u: LBA [0x%Lx..0x%Lx]\n",
+          (UINT32)Device->EspWriteRangeCount,
+          (UINT64)Entry->StartingLBA,
+          (UINT64)Entry->EndingLBA
+          ));
+      }
+    }
+  }
+
+  FreePool (EntryBuf);
+  FreePool (BlockBuf);
+}
+
 STATIC EFI_STATUS EFIAPI
 AnsWriteBlocks (
   IN EFI_BLOCK_IO_PROTOCOL *This,
@@ -1511,13 +1641,34 @@ AnsWriteBlocks (
   )
 {
   EFI_STATUS  Status;
+  UINTN       Blocks;
 
   Status = ValidateBlockRequest (This, MediaId, Lba, BufferSize, Buffer);
   if (EFI_ERROR (Status) || (BufferSize == 0)) {
     return Status;
   }
 
-  return EFI_WRITE_PROTECTED;
+  Blocks = BufferSize / This->Media->BlockSize;
+  if (!AnsLbaRangeInEsp (mAns, Lba, Blocks)) {
+    if (!mAns->WriteRejectLogged) {
+      mAns->WriteRejectLogged = TRUE;
+      ANS_DEBUG ((
+        DEBUG_WARN,
+        "AppleANS: blocked non-ESP write LBA=0x%Lx blocks=0x%Lx (EFI_WRITE_PROTECTED)\n",
+        (UINT64)Lba,
+        (UINT64)Blocks
+        ));
+    }
+    return EFI_WRITE_PROTECTED;
+  }
+
+  Status = MapBlockStatus (
+             ntasi_ans_block_write (&mAns->BlockDevice, Lba, Blocks, Buffer, BufferSize)
+             );
+  if (!EFI_ERROR (Status)) {
+    mAns->WriteOccurred = TRUE;
+  }
+  return Status;
 }
 
 STATIC EFI_STATUS EFIAPI
@@ -1531,7 +1682,11 @@ AnsFlushBlocks (
     return EFI_DEVICE_ERROR;
   }
 
-  return EFI_SUCCESS;
+  if (!mAns->WriteOccurred) {
+    return EFI_SUCCESS;
+  }
+
+  return MapBlockStatus (ntasi_ans_block_flush (&mAns->BlockDevice));
 }
 
 //
@@ -2338,6 +2493,9 @@ AnsExitBootServices (
  #endif
 
   (VOID)Event;
+  if (Device->WriteOccurred && !Device->Fatal && Device->Controller.enabled) {
+    (VOID)ntasi_ans_block_flush (&Device->BlockDevice);
+  }
   Device->HandedOff = TRUE;
 
   /*
@@ -3499,12 +3657,20 @@ AppleNANDStorageDxeInitialize (
     goto Fail;
   }
 
+  AnsScanEspWriteRanges (Device);
+  ANS_DEBUG ((
+    DEBUG_INFO,
+    "AppleANS: ESP-only write persistence %a (%u ESP range(s); non-ESP LBAs write-protected)\n",
+    (Device->EspWriteRangeCount > 0) ? "ENABLED" : "DISABLED (read-only)",
+    (UINT32)Device->EspWriteRangeCount
+    ));
+
   Device->Media = (EFI_BLOCK_IO_MEDIA) {
     .MediaId          = 1,
     .RemovableMedia   = FALSE,
     .MediaPresent     = TRUE,
     .LogicalPartition = FALSE,
-    .ReadOnly         = TRUE,
+    .ReadOnly         = (Device->EspWriteRangeCount == 0),
     .WriteCaching     = FALSE,
     .BlockSize        = Device->BlockDevice.media.block_size,
     .IoAlign          = 1,

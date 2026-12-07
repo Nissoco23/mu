@@ -50,12 +50,16 @@ typedef bool      BOOLEAN;
 #define AURORA_BIOS_CONFIG_VERSION   3u
 
 // Aura L0 FEAT_NV2 Virtual EL2 control HVC ABI (matches Aura src/hv/windows/hv.h)
+#ifndef AURORA_BIOS_HOST_TEST
+#include <AuroraNv2Ctl.h>
+#else
 #define AURORA_NV2_CTL_MAGIC         0x415552414E563243ULL  // "AURANV2C"
 #define AURORA_NV2_CTL_ACK           0x415552414E563241ULL  // "AURANV2A"
 #define AURORA_NV2_CTL_OP_QUERY      0ULL
 #define AURORA_NV2_CTL_OP_DISARM     1ULL
 #define AURORA_NV2_CTL_CAP_SUPPORTED (1ULL << 0)
 #define AURORA_NV2_CTL_CAP_ARMED     (1ULL << 1)
+#endif
 
 #define AURORA_BIOS_MAX_BOOT_ENTRIES 16
 #define AURORA_BIOS_MAX_TEXT         64

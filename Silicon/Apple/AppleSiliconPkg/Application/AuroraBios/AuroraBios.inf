@@ -73,6 +73,9 @@
   gArmTokenSpaceGuid.PcdSystemMemorySize
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ813GpuLocalPool
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingDva
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingSize
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuModel

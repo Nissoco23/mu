@@ -21,6 +21,7 @@
   INF MsWheaPkg/HwhMenu/HwhMenu.inf
 
   INF MsCorePkg/AcpiRGRT/AcpiRgrt.inf
+  INF AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
 
   # Change AARCH64 to the appropriate architecture for your platform.
   FILE APPLICATION=PCD(gPcBdsPkgTokenSpaceGuid.PcdShellFile) {

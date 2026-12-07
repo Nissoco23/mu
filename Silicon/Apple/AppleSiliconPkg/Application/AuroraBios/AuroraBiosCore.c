@@ -456,13 +456,13 @@ AuroraBiosStateInit (
   State->Info.GopWidth  = (UINT32)GopWidth;
   State->Info.GopHeight = (UINT32)GopHeight;
   State->Info.GopBpp    = 32u;
-  BiosStrCpy (State->Info.PlatformName, sizeof (State->Info.PlatformName), "Apple Mac17,3 (J813)");
-  BiosStrCpy (State->Info.SocName, sizeof (State->Info.SocName), "Apple M5 (T8142) 10-Core");
-  BiosStrCpy (State->Info.SocShortName, sizeof (State->Info.SocShortName), "Apple M5 T8142");
-  BiosStrCpy (State->Info.GpuName, sizeof (State->Info.GpuName), "Apple G17G C0 (M5)");
+  BiosStrCpy (State->Info.PlatformName, sizeof (State->Info.PlatformName), "Apple Silicon Mac");
+  BiosStrCpy (State->Info.SocName, sizeof (State->Info.SocName), "Apple Silicon");
+  BiosStrCpy (State->Info.SocShortName, sizeof (State->Info.SocShortName), "Apple Silicon");
+  BiosStrCpy (State->Info.GpuName, sizeof (State->Info.GpuName), "Apple Silicon GPU");
   BiosStrCpy (State->Info.StorageName, sizeof (State->Info.StorageName), "Apple ANS2");
   BiosStrCpy (State->Info.InputBusName, sizeof (State->Info.InputBusName), "DockChannel CH1");
-  BiosStrCpy (State->Info.DisplayPanelName, sizeof (State->Info.DisplayPanelName), "DCP Retina 60Hz");
+  BiosStrCpy (State->Info.DisplayPanelName, sizeof (State->Info.DisplayPanelName), "DCP Retina");
   BiosStrCpy (State->Info.FirmwareVersion, sizeof (State->Info.FirmwareVersion), "Aurora Mu 2026");
   BiosStrCpy (State->Info.MtpFwSource, sizeof (State->Info.MtpFwSource), "NONE");
 
