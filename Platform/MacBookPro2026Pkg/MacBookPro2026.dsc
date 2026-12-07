@@ -50,10 +50,8 @@
   #
   # J804_WINDOWS_ANS: emits ANS0 (NTAS2004) at all. FALSE for M2/M3 (no
   #   storage); the default DSDT then names no ANS, PMGR or mailbox page.
-  # J804_WINDOWS_SMC: SMC0 (NTAS2032) _STA. FALSE: the T8152 carrier's stage
-  #   2 is an allowlist (guest RAM, carrier pages, AIC) and its ADT denylist
-  #   holds every /arm-io smc* node, so a bound SMC driver would only take
-  #   stage-2 aborts. Enable only once the carrier allowlists the SMC pages.
+  # J804_WINDOWS_SMC: Borealis SMC devices (SMCG/BAT0/SMCS/PBTN/KBL0) in DSDT.
+  #   TRUE by default so daily builds expose native Borealis SMC/battery/sensor/KBL.
   # J804_WINDOWS_VUART: the carrier offers a vUART at the uart0 address; adds
   #   the Samsung UART serial library, \_SB.COM0 and DBG2. FALSE = Null serial.
   # J804_WINDOWS_AHCI: D1, the carrier-emulated AHCI disk (J804Windows.h,
@@ -95,7 +93,7 @@
   DEFINE J804_WINDOWS_ANS = FALSE
 !endif
 !ifndef J804_WINDOWS_SMC
-  DEFINE J804_WINDOWS_SMC = FALSE
+  DEFINE J804_WINDOWS_SMC = TRUE
 !endif
 !ifndef J804_WINDOWS_VUART
   DEFINE J804_WINDOWS_VUART = FALSE
@@ -303,6 +301,8 @@
   T8152FamilyPkg/Drivers/J804CheckpointDxe/J804CheckpointDxe.inf
   MacBookPro2026Pkg/AcpiTables/J804AcpiTables.inf
   MacBookPro2026Pkg/Drivers/J804AcpiDxe/J804AcpiDxe.inf
+  MacBookPro2026Pkg/AcpiTables/J804N1Ssdt.inf
+  MacBookPro2026Pkg/Drivers/J804N1AcpiDxe/J804N1AcpiDxe.inf
 !if $(J804_WINDOWS_VUART) == TRUE
   MacBookPro2026Pkg/AcpiTables/J804Dbg2Table.inf
 !endif

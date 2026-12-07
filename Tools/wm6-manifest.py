@@ -139,6 +139,12 @@ SCANOUT_PAGE = struct.pack('<Q', 0xF60000000)
 # ACPI 6.4 6.4.3.6 Extended Interrupt Descriptor: 0x89, length 6, flags, one
 # interrupt, then the GSIV.
 SCANOUT_IRQ = struct.pack('<I', 992)
+# Gated J804 Apple N1 wireless bus SSDT (OEM table ID AURA804N, _HID AURA8040):
+# always carried in FVMAIN, installed at runtime by J804N1AcpiDxe only when
+# /chosen/aura,windows-n1-v1 and the guarded EL2 census readbacks validate.
+N1_SSDT_OEM_TABLE_ID = b'AURA804N'
+N1_FV_DRIVERS = ('J804N1AcpiDxe',)
+N1_HID = b'AURA8040'
 # DBG2's namespace string for the vUART (ASCII, NUL-terminated; ACPI 6.4 DBG2
 # Device Information structure, NamespaceString).
 DBG2_COM0 = b'\\_SB.COM0\0'
@@ -445,9 +451,10 @@ def main():
                                 + ('declares' if ahc0 else 'lacks') + ' Device (\\_SB.AHC0)')
         # XHC1 only ever in the J804XHC1 SSDT, which only a USB build carries;
         # GPU0 only in the J804GPU0 SSDT, which only a GPU build carries;
-        # INP0 only in the J804INP0 SSDT, which only an input build carries.
+        # INP0 only in the J804INP0 SSDT, which only an input build carries;
+        # N1PC only in the AURA804N SSDT, dynamically gated by J804N1AcpiDxe.
         ssdt = list({t['blob'] for t in acpi if t['signature'] == 'SSDT'})
-        for name in ('XHC1', 'GPU0', 'INP0'):
+        for name in ('XHC1', 'GPU0', 'INP0', 'N1PC'):
             if len(dsdt) == 1 and dsdt_has_sb_device(dsdt[0], name):
                 failures.append(f'the DSDT declares Device (\\_SB.{name}); it belongs in the '
                                 'gated SSDT')
@@ -459,7 +466,8 @@ def main():
             failures.append(f'--build-flag {INPUT_FLAG}=TRUE|FALSE expected, got {inp!r}')
         wanted_ssdt = {USB_SSDT_OEM_TABLE_ID: ('XHC1', usb, USB_FLAG),
                        GPU_SSDT_OEM_TABLE_ID: ('GPU0', gpu, GPU_FLAG),
-                       INPUT_SSDT_OEM_TABLE_ID: ('INP0', inp, INPUT_FLAG)}
+                       INPUT_SSDT_OEM_TABLE_ID: ('INP0', inp, INPUT_FLAG),
+                       N1_SSDT_OEM_TABLE_ID: ('N1PC', 'TRUE', 'J804_WINDOWS_N1')}
         by_id = {}
         for blob in ssdt:
             by_id.setdefault(blob[16:24], []).append(blob)
@@ -501,6 +509,9 @@ def main():
         for blob in by_id.get(INPUT_SSDT_OEM_TABLE_ID, [])[:1]:
             if INPUT_HID not in blob:
                 failures.append(f'the J804INP0 SSDT does not carry _HID {INPUT_HID.decode()}')
+        for blob in by_id.get(N1_SSDT_OEM_TABLE_ID, [])[:1]:
+            if N1_HID not in blob:
+                failures.append(f'the AURA804N SSDT does not carry _HID {N1_HID.decode()}')
     if leaks:
         failures.append(f'{len(leaks)} build-host paths in PE files or ACPI tables')
 
