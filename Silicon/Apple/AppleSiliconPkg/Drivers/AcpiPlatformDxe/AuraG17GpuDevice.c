@@ -44,9 +44,52 @@ STATIC CONST CHAR8  *mNames[G17_REGIONS] = {
   "gfx-handoff",          "gpu-region", "gfx-shared-region",
   "gfx-shared-l2-region", "gfx-data",   "gfx1-data"
 };
-/* Linux m5: handoff >= 0x648, ttbs >= 0x400, pagetables >= 0x44000; DATA exact. */
-STATIC CONST UINT64  mMinimum[G17_REGIONS] = { 0x648, 0x400, 0x44000, G17_PAGE, 0x134000, 0x130000 };
+/* Linux m5: handoff >= 0x648, ttbs >= 0x400, pagetables >= 0x44000; DATA exact
+ * per firmware generation: macOS 26.x (25G76) uses 0x134000/0x130000, macOS
+ * 27.2 (26B123) uses 0xC0000/0xB4000. */
+STATIC CONST UINT64   mMinimum[G17_REGIONS] = { 0x648, 0x400, 0x44000, G17_PAGE, 0x134000, 0x130000 };
+STATIC CONST UINT64   mAltData[G17_REGIONS] = { 0,     0,     0,       0,        0x0C0000, 0x0B4000 };
 STATIC CONST BOOLEAN  mExact[G17_REGIONS]   = { FALSE, FALSE, FALSE, FALSE, TRUE, TRUE };
+
+/* aura-win's measurement of the loaded GPU firmware (windows_esp_boot.c):
+ * /chosen/aura,windows-gpu-fw-v1 = build, __TEXT size, __TEXT base, SHA-256.
+ * The 27.2 DATA sizes are admitted only with build 26B123, the one firmware
+ * whose tables AppleAgxWddm's common26 profile carries. */
+#define G17_FW_MARKER        "aura,windows-gpu-fw-v1"
+#define G17_FW_BUILD_26B123  0x0026B123U
+
+#pragma pack(1)
+typedef struct {
+  UINT32  Build;
+  UINT32  TextSize;
+  UINT64  TextBase;
+  UINT8   Digest[32];
+} AURA_G17_GPU_FW;
+#pragma pack()
+
+STATIC
+UINT32
+ReadFirmwareBuild (
+  VOID
+  )
+{
+  dt_node_t        *Chosen;
+  CONST VOID       *Property;
+  size_t           Length;
+  AURA_G17_GPU_FW  Fw;
+
+  Chosen   = dt_get ("/chosen");
+  Length   = 0;
+  Property = (Chosen != NULL) ? dt_prop (Chosen, G17_FW_MARKER, &Length) : NULL;
+  if ((Property == NULL) || (Length != sizeof (Fw))) {
+    return 0;
+  }
+
+  CopyMem (&Fw, Property, sizeof (Fw));
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura G17 GPU: firmware __TEXT 0x%lx+0x%x build 0x%x\n",
+          Fw.TextBase, Fw.TextSize, Fw.Build));
+  return Fw.Build;
+}
 
 /* Every byte of [Base, Base + Size) is GCD Reserved memory: what MemoryPeim's
  * EFI_RESOURCE_MEMORY_RESERVED HOB becomes, and what the memory map Windows
@@ -207,8 +250,10 @@ AppleG17GpuTableAdmitted (
       return FALSE;
     }
 
-    if ((Length[Index] < mMinimum[Index]) ||
-        (mExact[Index] && (Length[Index] != mMinimum[Index])) ||
+    if ((mExact[Index]
+           ? ((Length[Index] != mMinimum[Index]) &&
+              ((mAltData[Index] == 0) || (Length[Index] != mAltData[Index])))
+           : (Length[Index] < mMinimum[Index])) ||
         (Unified && !mExact[Index] && (Length[Index] > G17_UNIFIED_MAXIMUM)) ||
         (((Base[Index] | Length[Index]) & (G17_PAGE - 1)) != 0) ||
         (Base[Index] < G17_DRAM_BASE) || (Base[Index] >= G17_PHYS_LIMIT) ||
@@ -234,6 +279,22 @@ AppleG17GpuTableAdmitted (
         return FALSE;
       }
     }
+  }
+
+  /* The 27.2 DATA sizes: the driver selects its common26 (26B123) profile
+   * from them, for the render and the unified device alike, so they need
+   * aura-win's digest match for that build. */
+  if ((Length[4] == mAltData[4]) && (Length[5] == mAltData[5]) &&
+      (ReadFirmwareBuild () != G17_FW_BUILD_26B123))
+  {
+    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: 27.2 DATA layout without a 26B123 firmware match; %a withheld\n", Hid));
+    return FALSE;
+  }
+
+  /* A mixed pair (one 25G76 size, one 27.2 size) is no known firmware. */
+  if ((Length[4] == mAltData[4]) != (Length[5] == mAltData[5])) {
+    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: mixed DATA sizes; %a withheld\n", Hid));
+    return FALSE;
   }
 
   PoolBase = 0;
