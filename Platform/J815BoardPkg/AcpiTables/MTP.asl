@@ -158,35 +158,13 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J815MTP", 0x00000001)
                     995
                 }
                 //
-                // There are deliberately no GpioIo connections here.
+                // J815 trackpad AFE reset (SMC GPIO 28 = gP1c, active-low).
+                // On J815 macOS 27.x MTP firmware (power method 2), host-driven
+                // AFE reset via \_SB.SMCG is required around firmware load and
+                // WillChange/HasChanged transitions (matching Linux t8142-j813-j815.dtsi).
                 //
-                // afe-reset and stm-reset used to be declared as two GpioIo
-                // descriptors against \_SB.SMCG, purely so that the pins the
-                // J414s driver knows about would resolve.  On Windows that is
-                // not free: a GpioIo descriptor in _CRS is a hard PnP
-                // dependency on the controller device, and \_SB.SMCG has no
-                // driver and can never start.  Measured on hardware, the two
-                // descriptors parked this device at
-                //
-                //     ACPI\NTAS0050\0 service=AppleMtpHid problem=51
-                //
-                // CM_PROB_WAITING_ON_DEPENDENCY -- bound to AppleMtpHid and
-                // permanently waiting for a GPIO controller that will never
-                // arrive, so AppleMtpHid.sys never loaded at all.
-                //
-                // Nothing is lost.  A full bring-up on this machine, up to and
-                // including "Touch MT ready" with the trackpad streaming
-                // frames, emits no GPIO traffic whatsoever -- the IOP never
-                // asks for a reset pulse and the SMC is never touched.  What
-                // multi-touch actually needs is the CBOR firmware bootload and
-                // the nine-byte power-method-2 exchange described below.  The
-                // ADT's real reset lines are the smc-pmu 'pKW4' keys gP1c and
-                // gP1d, not the pins named here; both accept a pulse and
-                // pulsing them changes nothing.  See SMCG.asl.
-                //
-                // AppleMtpEvtPrepareHardware agrees: it requires 3 or 4 memory
-                // resources and exactly one interrupt, and never checks how
-                // many GPIO connections it found.
+                GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly,
+                    "\\_SB.SMCG", 0, ResourceConsumer, ,) { 28 }
             })
 
             //
@@ -209,8 +187,8 @@ DefinitionBlock ("MTP.aml", "SSDT", 0x02, "Apple", "J815MTP", 0x00000001)
                     Package () { "ntasp,mtp-dart-size", 0x4000 },
                     Package () { "ntasp,mtp-dart-stream-id", Zero },
                     Package () { "ntasp,mtp-dart-fault-gsiv", 1275 },
-                    Package () { "ntasp,mtp-afe-reset-gpio", 25 },
-                    Package () { "ntasp,mtp-stm-reset-gpio", 26 },
+                    Package () { "ntasp,mtp-afe-reset-gpio", 28 },
+                    Package () { "ntasp,mtp-stm-reset-gpio", 29 },
                     Package () { "ntasp,mtp-firmware-name", "apple/tpmtfw-j815.bin" },
                     Package () { "ntasp,mtp-fw-staging-dva", 0x0000000001800000 },
                     Package () { "ntasp,mtp-fw-staging-phys", 0x0000010020000000 },
