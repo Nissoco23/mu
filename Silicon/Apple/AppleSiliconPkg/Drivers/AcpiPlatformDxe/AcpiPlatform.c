@@ -23,6 +23,7 @@
 #include <Protocol/FirmwareVolume2.h>
 
 #include <Library/BaseLib.h>
+#include <Library/ArmHvcLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/AppleDTLib.h>
 #include <Library/AmlLib/AmlLib.h>
@@ -56,6 +57,26 @@
 #include "AuraUsbAcpiPublisher.h"
 
 #define APPLE_ANS_ACPI_OEM_ID        "NTASP "
+#define AURORA_NV2_CTL_MAGIC         0x415552414E563243ULL  // "AURANV2C"
+#define AURORA_NV2_CTL_ACK           0x415552414E563241ULL  // "AURANV2A"
+#define AURORA_NV2_CTL_OP_QUERY      0ULL
+#define AURORA_NV2_CTL_CAP_ARMED     (1ULL << 1)
+
+STATIC
+BOOLEAN
+AuroraNv2IsArmed (
+  VOID
+  )
+{
+  ARM_HVC_ARGS  Call;
+
+  ZeroMem (&Call, sizeof (Call));
+  Call.Arg0 = AURORA_NV2_CTL_MAGIC;
+  Call.Arg1 = AURORA_NV2_CTL_OP_QUERY;
+  ArmCallHvc (&Call);
+  return (Call.Arg0 == AURORA_NV2_CTL_ACK) &&
+         ((Call.Arg1 & AURORA_NV2_CTL_CAP_ARMED) != 0ULL);
+}
 #include "AcpiPlatformInternal.h"
 
 //
@@ -588,11 +609,13 @@ AcpiPlatformEntryPoint (
   UINTN                          Size;
   UINT32                         Signature;
   BOOLEAN                        BoardFadtInstalled;
+  BOOLEAN                        Nv2Armed;
 
   Instance           = 0;
   CurrentTable       = NULL;
   TableHandle        = 0;
   BoardFadtInstalled = FALSE;
+  Nv2Armed           = FALSE;
 
   DEBUG((DEBUG_ERROR, "%a: AcpiPlatform driver started\n", __FUNCTION__));
 
@@ -727,6 +750,7 @@ AcpiPlatformEntryPoint (
   //
   // Read tables from the storage file.
   //
+  Nv2Armed = AuroraNv2IsArmed ();
   while (Status == EFI_SUCCESS) {
     Status = FwVol2->ReadSection (
                       FwVol2,
@@ -738,6 +762,23 @@ AcpiPlatformEntryPoint (
                       &FvStatus
                       );
     if (!EFI_ERROR (Status)) {
+      //
+      // Under FEAT_NV2 Virtual EL2, Hyper-V (hvaa64.exe) owns the MADT GICv3
+      // controller and Aura emulates GICD/GICR/CPUIF. Suppress CSRT so Windows
+      // does not bind HalExtAppleInterruptController (AicHal) against AIC3.
+      // Bare-metal EL1 boots (Nv2Armed == FALSE) keep CSRT unchanged.
+      //
+      if (Nv2Armed &&
+          (((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable)->Signature ==
+           SIGNATURE_32 ('C', 'S', 'R', 'T')))
+      {
+        DEBUG ((DEBUG_ERROR, "%a: FEAT_NV2 armed -> skipping CSRT (Hyper-V uses MADT GICv3)\n", __FUNCTION__));
+        gBS->FreePool (CurrentTable);
+        Instance++;
+        CurrentTable = NULL;
+        continue;
+      }
+
       //
       // Add the table
       //

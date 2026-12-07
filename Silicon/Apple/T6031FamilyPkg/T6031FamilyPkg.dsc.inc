@@ -38,7 +38,7 @@
   #
   gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|19
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|17
-  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20
+  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|26
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSartVersion|3
 
