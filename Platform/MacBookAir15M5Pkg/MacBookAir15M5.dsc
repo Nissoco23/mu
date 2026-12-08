@@ -297,7 +297,7 @@ AppleSiliconPkg/Application/StorageProbe/StorageProbe.inf
   MdeModulePkg/Bus/Pci/SataControllerDxe/SataControllerDxe.inf
   MdeModulePkg/Bus/Ata/AtaAtapiPassThru/AtaAtapiPassThru.inf
   MdeModulePkg/Bus/Ata/AtaBusDxe/AtaBusDxe.inf
-  J815BoardPkg/Drivers/J815AhciDxe/J815AhciDxe.inf
+  AppleSiliconPkg/Drivers/CarrierAhciDxe/CarrierAhciDxe.inf
 !endif
 
 # Runtime drivers execute in OS kernel virtual address space after
