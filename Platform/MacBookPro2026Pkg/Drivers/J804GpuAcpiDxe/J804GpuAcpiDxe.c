@@ -38,6 +38,7 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <AuroraCarrier.h>
 #include <J804M1.h>
 #include <J804Windows.h>
 #include <J804AhciHandshake.h>
@@ -384,9 +385,8 @@ J804GpuAcpiEntry (
   UINT64                  CurrentEl;
   UINT64                  Mpidr;
 
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
   Mpidr = ArmReadMpidr () & 0xff00ffffffULL;
-  if (((CurrentEl >> 2) & 3) != 1) {
+  if (!AuroraIsCarrierHosted (&CurrentEl)) {
     DEBUG ((DEBUG_ERROR, "J804_WINDOWS_GPU refused: CurrentEL=0x%lx, GPU0 exists only under the carrier\n", CurrentEl));
     return EFI_UNSUPPORTED;
   }

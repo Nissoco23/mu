@@ -33,11 +33,11 @@ typedef enum {
 } J804_INPUT_HANDSHAKE_STATUS;
 
 //
-// Feature bits that must be clear: 4-15 (PTP and later collections) and
-// 24-31.
+// Feature bits that must be clear: 6-15 (reserved beyond optional PTP/Haptics)
+// and 24-31.
 //
 #define J804_INPUT_FEATURES_RESERVED  \
-  (~(UINT32)(J804_INPUT_FEATURES_REPORTS | J804_INPUT_FEATURES_SOURCES))
+  (~(UINT32)(J804_INPUT_FEATURES_REPORTS | J804_INPUT_FEATURES_OPTIONAL | J804_INPUT_FEATURES_SOURCES))
 
 STATIC
 UINT64

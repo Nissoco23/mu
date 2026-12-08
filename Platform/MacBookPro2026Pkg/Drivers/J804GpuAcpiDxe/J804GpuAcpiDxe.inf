@@ -26,6 +26,7 @@
 [LibraryClasses]
   UefiDriverEntryPoint
   AppleDTLib
+  ArmHvcLib
   ArmLib
   BaseLib
   DebugLib

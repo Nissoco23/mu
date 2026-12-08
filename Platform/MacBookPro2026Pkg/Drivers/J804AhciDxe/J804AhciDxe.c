@@ -49,6 +49,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
+#include <AuroraCarrier.h>
 #include <J804M1.h>
 #include <J804Windows.h>
 #include <J804AhciHandshake.h>
@@ -393,8 +394,7 @@ J804AhciEntry (
   size_t                      Length;
   UINT64                      CurrentEl;
 
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
-  if (((CurrentEl >> 2) & 3) != 1) {
+  if (!AuroraIsCarrierHosted (&CurrentEl)) {
     DEBUG ((DEBUG_ERROR, "J804_WINDOWS_AHCI refused: CurrentEL=0x%lx, the AHCI disk exists only under the carrier\n", CurrentEl));
     return EFI_UNSUPPORTED;
   }

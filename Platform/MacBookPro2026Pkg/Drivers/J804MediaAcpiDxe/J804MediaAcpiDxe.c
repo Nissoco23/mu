@@ -12,6 +12,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/PcdLib.h>
+#include <AuroraCarrier.h>
 #include <J804M1.h>
 #include <J804Windows.h>
 
@@ -51,13 +52,11 @@ J804MediaAcpiEntry (
   )
 {
   ARM_HVC_ARGS  Call;
-  UINT64        CurrentEl;
   UINT64        Mpidr;
   EFI_STATUS    Status;
 
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
   Mpidr = ArmReadMpidr () & 0xff00ffffffULL;
-  if ((((CurrentEl >> 2) & 3) != 1) || (Mpidr != J804_BOOT_CPU_MPIDR) || !J804M1AdtIsJ804 ()) {
+  if (!AuroraIsCarrierHosted (NULL) || (Mpidr != J804_BOOT_CPU_MPIDR) || !J804M1AdtIsJ804 ()) {
     return EFI_UNSUPPORTED;
   }
 

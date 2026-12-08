@@ -26,6 +26,7 @@
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
 #include <Library/PcdLib.h>
+#include <AuroraCarrier.h>
 #include <J804M1.h>
 #include <J804Windows.h>
 #include <J804InputHandshake.h>
@@ -44,7 +45,7 @@ STATIC CONST CHAR8  *mJ804InputHandshakeError[] = {
   "GSIV differs from J804_GSIV_INPUT",
   "version is not J804_INPUT_VERSION",
   "feature mask lacks one of the report bits 0-3",
-  "feature mask sets a reserved bit (4-15 or 24-31)",
+  "feature mask sets a reserved bit (6-15 or 24-31)",
   "feature mask names no attached source (bits 16-23)",
 };
 
@@ -107,9 +108,8 @@ J804InputAcpiEntry (
   UINT64                       CurrentEl;
   UINT64                       Mpidr;
 
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
   Mpidr = ArmReadMpidr () & 0xff00ffffffULL;
-  if (((CurrentEl >> 2) & 3) != 1) {
+  if (!AuroraIsCarrierHosted (&CurrentEl)) {
     DEBUG ((DEBUG_ERROR, "J804_WINDOWS_INPUT refused: CurrentEL=0x%lx, INP0 exists only under the carrier\n", CurrentEl));
     return EFI_UNSUPPORTED;
   }

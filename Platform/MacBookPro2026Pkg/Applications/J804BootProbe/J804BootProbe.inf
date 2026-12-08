@@ -17,6 +17,7 @@
   UefiApplicationEntryPoint
   UefiBootServicesTableLib
   UefiLib
+  ArmHvcLib
   ArmLib
   ArmMonitorLib
   BaseLib

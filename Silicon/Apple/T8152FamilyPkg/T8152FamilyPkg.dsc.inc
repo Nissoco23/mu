@@ -11,7 +11,7 @@
 [PcdsFixedAtBuild.common]
   gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|19
   gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|17
-  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|20
+  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|26
   gArmTokenSpaceGuid.PcdArmArchTimerVirtIntrNum|18
   # The launcher must reserve and verify these destinations before entry.
   gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer|0x10220000000
@@ -23,7 +23,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosPCoreMaxFreqMhz|4788
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosBootFreqMhz|4788
   gAppleSiliconPkgTokenSpaceGuid.PcdCoreCount|12
-  gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|2
+  gAppleSiliconPkgTokenSpaceGuid.PcdClusterCount|3
   # Serial library selects the DockChannel layout for this platform.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0x30812c000
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision|0x00008152

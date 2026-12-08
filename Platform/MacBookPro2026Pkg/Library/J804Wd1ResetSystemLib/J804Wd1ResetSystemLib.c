@@ -31,11 +31,15 @@
 #include <Library/DebugLib.h>
 #include <Library/IoLib.h>
 #include <Library/ResetSystemLib.h>
+#include <AuroraCarrier.h>
 #include <J804Windows.h>
 
+STATIC BOOLEAN  mJ804CarrierHosted;
+
 /**
-  Library constructor. Nothing to do; kept so that BaseTools orders the
-  constructors of the libraries this one depends on.
+  Library constructor. Record whether firmware is running under the Aura
+  carrier (EL1 or FEAT_NV2 Virtual EL2) so runtime resets always route via
+  PSCI SYSTEM_RESET without touching WD1 directly.
 **/
 RETURN_STATUS
 EFIAPI
@@ -43,19 +47,8 @@ J804Wd1ResetSystemLibConstructor (
   VOID
   )
 {
+  mJ804CarrierHosted = AuroraIsCarrierHosted (NULL);
   return RETURN_SUCCESS;
-}
-
-STATIC
-BOOLEAN
-J804AtEl1 (
-  VOID
-  )
-{
-  UINT64  CurrentEl;
-
-  __asm__ __volatile__ ("mrs %0, CurrentEL" : "=r" (CurrentEl));
-  return ((CurrentEl >> 2) & 3) == 1;
 }
 
 STATIC
@@ -78,7 +71,7 @@ J804Restart (
 {
   ARM_MONITOR_ARGS  Args;
 
-  if (J804AtEl1 ()) {
+  if (mJ804CarrierHosted || AuroraIsCarrierHosted (NULL)) {
     Args.Arg0 = ARM_SMC_ID_PSCI_SYSTEM_RESET;
     ArmMonitorCall (&Args);
     // The carrier did not reset. Do not fall back to WD1 from the guest.

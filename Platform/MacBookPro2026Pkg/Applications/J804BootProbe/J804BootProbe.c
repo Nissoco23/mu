@@ -20,6 +20,7 @@
 #include <Library/SerialPortLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
+#include <AuroraCarrier.h>
 #include <J804Windows.h>
 
 STATIC volatile UINTN  mTicks;
@@ -159,12 +160,12 @@ UefiMain (
     ArmReadCntPct ()
     );
 
-  if (El == 1) {
+  if (AuroraIsCarrierHosted (NULL)) {
     Psci.Arg0 = ARM_SMC_ID_PSCI_VERSION;
     ArmMonitorCall (&Psci);
     Print (L"J804_PROBE_PSCI version=%lx\r\n", (UINT64)Psci.Arg0);
   } else {
-    Print (L"J804_PROBE_PSCI skipped (not EL1, no carrier)\r\n");
+    Print (L"J804_PROBE_PSCI skipped (not carrier-hosted)\r\n");
   }
 
   ProbeAcpi ();

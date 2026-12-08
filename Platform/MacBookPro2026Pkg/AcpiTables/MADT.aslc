@@ -15,8 +15,9 @@
 // shares the P cluster's performance domain in our t8152-j804.dts); it is
 // not measured on J804. Same polarity as the J813 fix
 // (j813-windows CPU efficiency classes: E = 0, P = 1).
-// No PMU interrupt (the carrier does not describe one), no VGIC maintenance
-// interrupt, GicRBase 0 (redistributors are found through the GICR range).
+// PMU overflow PPI 23 and VGIC maintenance PPI 25 match standard ARM GICv3
+// conventions required by Windows ARM64 Hyper-V (hvaa64.exe) under FEAT_NV2
+// Virtual EL2. GicRBase 0 (redistributors are found through the GICR range).
 // No ITS: the carrier emulates none, and Windows initialises every ITS that
 // the MADT lists.
 //
@@ -35,9 +36,12 @@ STATIC_ASSERT (FixedPcdGet64 (PcdGicRedistributorsBase) == J804_GICR_BASE,
 #define J804_EFF_M  1
 #define J804_EFF_P  2
 
+#define J804_PMU_IRQ         23
+#define J804_VGIC_MAINT_IRQ  25
+
 #define J804_GICC(Uid, Mpidr, Efficiency) \
   EFI_ACPI_6_3_GICC_STRUCTURE_INIT (Uid, Uid, Mpidr, EFI_ACPI_6_3_GIC_ENABLED, \
-    0, 0, 0, 0, 0, 0, Efficiency, 0)
+    J804_PMU_IRQ, 0, 0, 0, J804_VGIC_MAINT_IRQ, 0, Efficiency, 0)
 
 #pragma pack (1)
 typedef struct {

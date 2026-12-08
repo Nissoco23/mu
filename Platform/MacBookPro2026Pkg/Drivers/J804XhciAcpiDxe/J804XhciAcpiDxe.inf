@@ -27,6 +27,7 @@
   UefiDriverEntryPoint
   AcpiLib
   AppleDTLib
+  ArmHvcLib
   ArmLib
   BaseLib
   DebugLib

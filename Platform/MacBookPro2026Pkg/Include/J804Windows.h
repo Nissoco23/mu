@@ -268,9 +268,10 @@
 //   +0x00 u64 page base (J804_INPUT_BASE)
 //   +0x08 u32 page size (J804_INPUT_SIZE)
 //   +0x0C u32 GSIV (J804_GSIV_INPUT)
-//   +0x10 u32 feature mask: bits 0-3 the report collections (keyboard,
-//             absolute pointer, relative pointer, consumer; all four set),
-//             bits 4-15 clear (PTP is not in this contract), bits 16-23 the
+//   +0x10 u32 feature mask: bits 0-3 the mandatory report collections
+//             (keyboard, absolute pointer, relative pointer, consumer; all
+//             four set), bits 4-5 optional capabilities (bit 4 Precision
+//             Touchpad PTP, bit 5 Haptics), bits 6-15 clear, bits 16-23 the
 //             attached sources (at least one: 16 host feed, 17 internal
 //             keyboard, 18 trackpad), bits 24-31 clear
 //   +0x14 u32 version (J804_INPUT_VERSION)
@@ -279,6 +280,9 @@
 #define J804_INPUT_ADT_PROPERTY_SIZE   24
 #define J804_INPUT_VERSION             1
 #define J804_INPUT_FEATURES_REPORTS    0x0000000F
+#define J804_INPUT_FEATURES_PTP        (1u << 4)
+#define J804_INPUT_FEATURES_HAPTICS    (1u << 5)
+#define J804_INPUT_FEATURES_OPTIONAL   (J804_INPUT_FEATURES_PTP | J804_INPUT_FEATURES_HAPTICS)
 #define J804_INPUT_FEATURES_SOURCES    0x00FF0000
 
 //

@@ -309,10 +309,11 @@ class J804WindowsAcpiContract(unittest.TestCase):
                 uid = struct.unpack_from("<I", entry, 8)[0]
                 flags = struct.unpack_from("<I", entry, 12)[0]
                 pmu = struct.unpack_from("<I", entry, 20)[0]
+                vgic_maint = struct.unpack_from("<I", entry, 56)[0]
                 mpidr = struct.unpack_from("<Q", entry, 68)[0]
                 eff = entry[76]
                 self.assertEqual(entry[77:80], b"\0\0\0", "reserved bytes after the class")
-                gicc.append((uid, flags, pmu, mpidr, eff))
+                gicc.append((uid, flags, pmu, mpidr, eff, vgic_maint))
             elif kind == 0x0C:
                 gicd.append((struct.unpack_from("<Q", entry, 8)[0], entry[20]))
             elif kind == 0x0E:
@@ -330,22 +331,23 @@ class J804WindowsAcpiContract(unittest.TestCase):
         e_core = [g for g in gicc if g[3] == 0x0]
         self.assertGreater(boot[0][4], e_core[0][4], "P core must not be more efficient than E")
         self.assertTrue(all(g[1] & 1 for g in gicc), "every GICC enabled")
-        self.assertTrue(all(g[2] == 0 for g in gicc), "no PMU interrupt described")
+        self.assertTrue(all(g[2] == 23 for g in gicc), "PMU PPI 23 for Hyper-V/NV2")
+        self.assertTrue(all(g[5] == 25 for g in gicc), "VGIC maintenance PPI 25 for Hyper-V/NV2")
         self.assertEqual(gicd, [(self.h["J804_GICD_BASE"], 3)])
         self.assertEqual(gicr, [(self.h["J804_GICR_BASE"],
                                  self.h["J804_CPU_COUNT"] * self.h["J804_GICR_FRAME_SIZE"])])
         self.assertNotIn(0x0F, other, "no ITS")
-        self.assertNotIn(0x0D, other, "no MSI frame")
-        self.assertEqual(other, [])
+        self.assertEqual(other, [0x0D], "GICv2m MSI frame for SDXC/NV2")
 
     def test_gtdt(self) -> None:
         gtdt = find_table("GTDT")
         self.assertTrue(length_ok(gtdt))
         (cnt_ctl, _res, sec, sec_f, ns, ns_f, virt, virt_f, el2, el2_f,
-         cnt_read, count, offset) = struct.unpack_from("<QIIIIIIIIIQII", gtdt, 36)
+         cnt_read, count, offset, el2_virt, el2_virt_f) = struct.unpack_from("<QIIIIIIIIIQIIII", gtdt, 36)
         self.assertEqual((ns, virt), (self.h["J804_TIMER_P_INTID"], self.h["J804_TIMER_V_INTID"]))
         self.assertEqual((ns_f, virt_f), (0, 0), "level triggered, active high")
-        self.assertEqual((sec, el2, count), (0, 0, 0))
+        self.assertEqual((sec, el2, el2_f, el2_virt, el2_virt_f, count, offset),
+                         (19, 26, 0, 28, 0, 0, 104))
         self.assertEqual(cnt_ctl, 0xFFFFFFFFFFFFFFFF)
         self.assertEqual(cnt_read, 0xFFFFFFFFFFFFFFFF)
 
@@ -533,8 +535,8 @@ class J804WindowsAcpiContract(unittest.TestCase):
     def test_platform_ssdts(self) -> None:
         flags = build_flags()
         ids = sorted(t[16:24] for t in find_tables("SSDT"))
-        want = sorted([b"AURA804N", b"J804AUD0", b"J804ISP0", b"J804MES0"]
-                      + ([b"J804XHC1"] if flags["J804_WINDOWS_USB"] else [])
+        want = sorted([b"AURA804N", b"J804ANE0", b"J804AUD0", b"J804ISP0", b"J804MES0", b"J804SDXC"]
+                      + ([b"J804XHC1", b"J804XHC3"] if flags["J804_WINDOWS_USB"] else [])
                       + ([b"J804GPU0"] if flags["J804_WINDOWS_GPU"] else [])
                       + ([b"J804GPU0"] if flags["J804_WINDOWS_SCANOUT"] else [])
                       + ([b"J804INP0"] if flags["J804_WINDOWS_INPUT"] else []))
@@ -924,6 +926,7 @@ class J804WindowsUsbContract(unittest.TestCase):
         components = dsc.split("[Components.common]", 1)[1]
         self.assertIn("!if $(J804_WINDOWS_USB) == TRUE\n"
                       "  MacBookPro2026Pkg/AcpiTables/J804Xhc1Ssdt.inf\n"
+                      "  MacBookPro2026Pkg/AcpiTables/J804Xhc3Ssdt.inf\n"
                       "  MacBookPro2026Pkg/Drivers/J804XhciAcpiDxe/J804XhciAcpiDxe.inf\n!endif",
                       components)
 

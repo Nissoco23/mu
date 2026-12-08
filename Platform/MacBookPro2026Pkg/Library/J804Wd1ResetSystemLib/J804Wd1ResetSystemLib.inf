@@ -15,8 +15,10 @@
   ArmPkg/ArmPkg.dec
   MdeModulePkg/MdeModulePkg.dec
   MdePkg/MdePkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
   MacBookPro2026Pkg/MacBookPro2026Pkg.dec
 [LibraryClasses]
+  ArmHvcLib
   ArmMonitorLib
   BaseLib
   DebugLib

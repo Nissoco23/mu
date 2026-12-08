@@ -15,6 +15,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/PcdLib.h>
+#include <AuroraCarrier.h>
 #include <J804M1.h>
 #include <J804Windows.h>
 #include <J804N1Handoff.h>
@@ -82,9 +83,8 @@ J804N1AcpiEntry (
   UINT64          Mpidr;
   INTN            Result;
 
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
   Mpidr = ArmReadMpidr () & 0xff00ffffffULL;
-  if (((CurrentEl >> 2) & 3) != 1) {
+  if (!AuroraIsCarrierHosted (&CurrentEl)) {
     DEBUG ((DEBUG_ERROR, "J804_WINDOWS_N1 refused: CurrentEL=0x%lx, N1PC exists only under the carrier\n", CurrentEl));
     return EFI_UNSUPPORTED;
   }

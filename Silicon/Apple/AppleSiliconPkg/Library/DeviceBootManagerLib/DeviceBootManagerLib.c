@@ -30,6 +30,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
 #include "../../Application/AuroraBios/AuroraMtpInput.h"
 
+#include <AuroraCarrier.h>
 #include <Library/AppleDTLib.h>
 #include <Library/ArmHvcLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -1188,7 +1189,6 @@ AuroraCheckJ804MailboxHotkey (
   VOID
   )
 {
-  UINT64                           CurrentEl = 0;
   dt_node_t                        *Chosen;
   CONST UINT8                      *Prop;
   size_t                           PropLen   = 0;
@@ -1208,8 +1208,7 @@ AuroraCheckJ804MailboxHotkey (
     return FALSE;
   }
 
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
-  if (((CurrentEl >> 2) & 3ULL) != 1ULL) {
+  if (!AuroraIsCarrierHosted (NULL)) {
     return FALSE;
   }
 
@@ -1232,7 +1231,7 @@ AuroraCheckJ804MailboxHotkey (
   if (Base != AURORA_M6IN_BASE || Size != AURORA_M6IN_SIZE ||
       Gsiv != AURORA_M6IN_GSIV || Version != AURORA_M6IN_VERSION_MAJOR ||
       (Features & AURORA_M6IN_FEAT_REPORTS) != AURORA_M6IN_FEAT_REPORTS ||
-      (Features & ~(AURORA_M6IN_FEAT_REPORTS | AURORA_M6IN_FEAT_SOURCES)) != 0u ||
+      (Features & ~(AURORA_M6IN_FEAT_REPORTS | AURORA_M6IN_FEAT_OPTIONAL | AURORA_M6IN_FEAT_SOURCES)) != 0u ||
       (Features & AURORA_M6IN_FEAT_SOURCES) == 0u) {
     return FALSE;
   }
@@ -1550,6 +1549,14 @@ AuroraSyncAcpiCsrt (
   UINTN                        Index      = 0;
   BOOLEAN                      HasCsrt    = FALSE;
   UINTN                        CsrtKey    = 0;
+
+  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u) {
+    //
+    // J804 always uses the carrier's emulated GICv3 (including its GICv2m MSI
+    // frame for SDXC) and has no native AIC3 CSRT table. Never strip GICv2m.
+    //
+    return;
+  }
 
   Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable);
   if (EFI_ERROR (Status) || AcpiTable == NULL) {

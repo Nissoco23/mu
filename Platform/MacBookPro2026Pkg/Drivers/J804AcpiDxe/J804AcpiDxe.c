@@ -13,6 +13,7 @@
 #include <Library/ArmLib.h>
 #include <Library/DebugLib.h>
 #include <Library/PcdLib.h>
+#include <AuroraCarrier.h>
 #include <J804M1.h>
 #include <J804Windows.h>
 
@@ -37,10 +38,9 @@ J804AcpiEntry (
   UINT64      Mpidr;
   EFI_STATUS  Status;
 
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
   Mpidr = ArmReadMpidr () & 0xff00ffffffULL;
-  if (((CurrentEl >> 2) & 3) != 1) {
-    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_ACPI refused: CurrentEL=0x%lx, the windows tables need EL1 under the carrier\n", CurrentEl));
+  if (!AuroraIsCarrierHosted (&CurrentEl)) {
+    DEBUG ((DEBUG_ERROR, "J804_WINDOWS_ACPI refused: CurrentEL=0x%lx, the windows tables need EL1 or NV2 vEL2 under the carrier\n", CurrentEl));
     return EFI_UNSUPPORTED;
   }
 

@@ -17,6 +17,7 @@
 #include <Uefi.h>
 #include <PiDxe.h>
 #include <Guid/FileInfo.h>
+#include <AuroraCarrier.h>
 #include <IndustryStandard/AuraMtpHandoff.h>
 #include <Library/AppleDTLib.h>
 #include <Library/BaseLib.h>
@@ -1752,16 +1753,6 @@ MtpQuerySensorDimensions (
 // J804 (M6 / T8152) Carrier I0 Input Mailbox ("M6IN") UEFI Hardware Path
 // ---------------------------------------------------------------------------
 static UINT64
-MtpReadCurrentEl (
-  VOID
-  )
-{
-  UINT64  CurrentEl = 0;
-  __asm__ volatile ("mrs %0, CurrentEL" : "=r" (CurrentEl));
-  return (CurrentEl >> 2) & 3ULL;
-}
-
-static UINT64
 MtpRdLe64 (
   const UINT8  *P
   )
@@ -1785,7 +1776,7 @@ M6InValidateHandshake (
   UINT32       Features;
   UINT32       Version;
 
-  if (MtpReadCurrentEl () != 1ULL) {
+  if (!AuroraIsCarrierHosted (NULL)) {
     return FALSE;
   }
 
@@ -1812,7 +1803,7 @@ M6InValidateHandshake (
   if ((Features & AURORA_M6IN_FEAT_REPORTS) != AURORA_M6IN_FEAT_REPORTS) {
     return FALSE;
   }
-  if ((Features & ~(AURORA_M6IN_FEAT_REPORTS | AURORA_M6IN_FEAT_SOURCES)) != 0u) {
+  if ((Features & ~(AURORA_M6IN_FEAT_REPORTS | AURORA_M6IN_FEAT_OPTIONAL | AURORA_M6IN_FEAT_SOURCES)) != 0u) {
     return FALSE;
   }
   if ((Features & AURORA_M6IN_FEAT_SOURCES) == 0u) {
@@ -2572,11 +2563,11 @@ AuroraKblHwInit (
 
   ZeroMem (Kbl, sizeof (*Kbl));
 
-  // On J804 (T8152) at EL1 under the Windows carrier, stage-2 is a strict
-  // allowlist that denies /arm-io/pmgr and does not admit /arm-io/fpwm0.
-  // Return FALSE gracefully so backlight controls remain a safe no-op.
-  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u && MtpReadCurrentEl () == 1ULL) {
-    DEBUG ((DEBUG_ERROR, "[AURORA KBL] J804 EL1 stage-2 allowlist: FPWM0 backlight skipped (safe no-op)\r\n"));
+  // On J804 (T8152) under the Windows carrier (EL1 or FEAT_NV2 Virtual EL2),
+  // stage-2 is a strict allowlist that denies /arm-io/pmgr and does not admit
+  // /arm-io/fpwm0. Return FALSE gracefully so backlight controls remain a safe no-op.
+  if (FixedPcdGet32 (PcdAppleSocIdentifier) == 0x8152u && AuroraIsCarrierHosted (NULL)) {
+    DEBUG ((DEBUG_ERROR, "[AURORA KBL] J804 carrier stage-2 allowlist: FPWM0 backlight skipped (safe no-op)\r\n"));
     return FALSE;
   }
 

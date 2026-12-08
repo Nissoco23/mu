@@ -74,7 +74,9 @@ main (void)
   check ("contract constants", (J804_INPUT_BASE == pb) && (J804_INPUT_SIZE == ps) &&
          (J804_GSIV_INPUT == gsiv) && (J804_INPUT_ADT_PROPERTY_SIZE == 24) &&
          (J804_INPUT_VERSION == 1) && (J804_INPUT_FD_MARKER_OFFSET == 0x140) &&
-         (J804_INPUT_FEATURES_REPORTS == 0xF) && (J804_INPUT_FEATURES_SOURCES == 0xFF0000));
+         (J804_INPUT_FEATURES_REPORTS == 0xF) && (J804_INPUT_FEATURES_PTP == (1u << 4)) &&
+         (J804_INPUT_FEATURES_HAPTICS == (1u << 5)) && (J804_INPUT_FEATURES_OPTIONAL == 0x30u) &&
+         (J804_INPUT_FEATURES_SOURCES == 0xFF0000));
   check ("property name", strcmp (J804_INPUT_ADT_PROPERTY, "aura,windows-input-v1") == 0);
   check ("HID", strcmp (J804_INPUT_HID, "NTAS2040") == 0);
 
@@ -84,9 +86,21 @@ main (void)
          (J804InputParseHandshake (p, 24, &out) == J804InputHandshakeOk) && (out.Base == pb) &&
          (out.Size == ps) && (out.Gsiv == gsiv) && (out.Features == host) && (out.Version == 1));
 
-  // Later sources (I1, I2) are accepted by the parser: the carrier decides.
+  // Later sources (I1, I2) and optional PTP/Haptics bits are accepted: the carrier decides.
   build (p, pb, ps, gsiv, 0x7000F, 1);
-  expect ("host + keyboard + trackpad", p, 24, J804InputHandshakeOk);
+  expect ("host + keyboard + trackpad (base)", p, 24, J804InputHandshakeOk);
+  build (p, pb, ps, gsiv, 0x7001F, 1);
+  expect ("host + keyboard + trackpad + PTP", p, 24, J804InputHandshakeOk);
+  check ("PTP feature preserved",
+         (J804InputParseHandshake (p, 24, &out) == J804InputHandshakeOk) && (out.Features == 0x7001Fu));
+  build (p, pb, ps, gsiv, 0x7002F, 1);
+  expect ("host + keyboard + trackpad + Haptics", p, 24, J804InputHandshakeOk);
+  build (p, pb, ps, gsiv, 0x7003F, 1);
+  expect ("host + keyboard + trackpad + PTP + Haptics", p, 24, J804InputHandshakeOk);
+  check ("PTP+Haptics features preserved",
+         (J804InputParseHandshake (p, 24, &out) == J804InputHandshakeOk) && (out.Features == 0x7003Fu));
+  build (p, pb, ps, gsiv, 0x7004F, 1);
+  expect ("reserved bit 6 rejected (0x7004F)", p, 24, J804InputHandshakeBadReserved);
   build (p, pb, ps, gsiv, 0x2000F, 1);
   expect ("internal keyboard only", p, 24, J804InputHandshakeOk);
   build (p, pb, ps, gsiv, 0xFF000F, 1);
@@ -137,7 +151,7 @@ main (void)
   build (p, pb, ps, gsiv, 0x10000, 1);
   expect ("no report bits", p, 24, J804InputHandshakeBadReports);
 
-  for (UINT32 bit = 4; bit < 32; bit++) {
+  for (UINT32 bit = 6; bit < 32; bit++) {
     if ((bit >= 16) && (bit < 24)) {
       continue;
     }
