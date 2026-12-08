@@ -22,6 +22,7 @@
 
   INF MsCorePkg/AcpiRGRT/AcpiRgrt.inf
   INF AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
+  INF AppleSiliconPkg/Application/AuroraCsm/AuroraCsm.inf
 
   # Native ARM64 UEFI USB-Ethernet + IPv4 Real PXE Stack
   INF MdeModulePkg/Bus/Usb/UsbNetwork/NetworkCommon/NetworkCommon.inf

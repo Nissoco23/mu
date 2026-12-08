@@ -331,6 +331,7 @@
 
   MsCorePkg/AcpiRGRT/AcpiRgrt.inf
   AppleSiliconPkg/Application/AuroraBios/AuroraBios.inf
+  AppleSiliconPkg/Application/AuroraCsm/AuroraCsm.inf
 
   # Native ARM64 UEFI USB-Ethernet + IPv4 Real PXE Stack (also bridges to AuroraCsm e1000/PXE)
   MdeModulePkg/Bus/Usb/UsbNetwork/NetworkCommon/NetworkCommon.inf

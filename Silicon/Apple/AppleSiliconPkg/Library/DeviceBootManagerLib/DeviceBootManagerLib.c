@@ -30,6 +30,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/SimpleNetwork.h>
 #include <Protocol/TpmPpProtocol.h>
+#include <AuroraCsmPostScreen.h>
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
 #include "../../Application/AuroraBios/AuroraMtpInput.h"
 
@@ -1984,6 +1985,170 @@ AuroraDrawBootCornerBanner (
 
 STATIC
 VOID
+AuroraDrawCsmPostScreen (
+  IN  CONST AURORA_BIOS_CONFIG  *Cfg,
+  OUT AURORA_BOOT_BANNER_RECT   *OutRect
+  )
+{
+  EFI_GRAPHICS_OUTPUT_PROTOCOL   *Gop = NULL;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Buf = NULL;
+  AURORA_CSM_POST_INFO           Info;
+  UINTN                          GopW;
+  UINTN                          GopH;
+  CONST CHAR8                    *BoardTag  = "AURORA";
+  CONST CHAR8                    *ModelTag  = "AppleSilicon";
+  UINT32                         RamMiB     = 4096u;
+  UINT32                         VcpuCount  = 0u;
+  UINT32                         BootMode   = 0u;
+  UINT32                         BootOrder  = AURORA_CSM_BOOT_AUTO;
+  BOOLEAN                        TsoOn      = TRUE;
+  BOOLEAN                        HwMmuOn    = TRUE;
+  BOOLEAN                        NicOn      = TRUE;
+  BOOLEAN                        PxeOn      = TRUE;
+  BOOLEAN                        AudioOn    = TRUE;
+  BOOLEAN                        UsbOn      = TRUE;
+  CONST CHAR8                    *ModeStr   = "Auto (BIOS/UEFI)";
+  CONST CHAR8                    *OrderStr  = "Auto (ISO/USB)";
+  CONST CHAR8                    *NetStr    = "e1000/PXE";
+  CONST CHAR8                    *IsoStr    = "Auto-Detect ISO";
+  dt_node_t                      *Root      = dt_get ("/");
+
+  ZeroMem (OutRect, sizeof (*OutRect));
+  ZeroMem (&Info, sizeof (Info));
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop)) ||
+      Gop == NULL || Gop->Mode == NULL || Gop->Mode->Info == NULL) {
+    return;
+  }
+
+  GopW = Gop->Mode->Info->HorizontalResolution;
+  GopH = Gop->Mode->Info->VerticalResolution;
+  if (GopW < 640u || GopH < 400u) {
+    return;
+  }
+
+  if (Root != NULL) {
+    size_t       Len = 0;
+    CONST CHAR8  *T  = (CONST CHAR8 *)dt_node_prop (Root, "target-type", &Len);
+    if (T != NULL && Len > 0 && T[0] != '\0') {
+      BoardTag = T;
+    }
+    Len = 0;
+    T   = (CONST CHAR8 *)dt_node_prop (Root, "model", &Len);
+    if (T != NULL && Len > 0 && T[0] != '\0') {
+      ModelTag = T;
+    }
+  }
+
+  if (Cfg != NULL) {
+    if (Cfg->CsmRamMiB >= 256u && Cfg->CsmRamMiB <= 4096u) {
+      RamMiB = Cfg->CsmRamMiB;
+    }
+    VcpuCount = Cfg->CsmVcpuCount;
+    BootMode  = Cfg->CsmBootMode;
+    BootOrder = Cfg->CsmBootDeviceOrder;
+    TsoOn     = (Cfg->CsmTsoEnable != 0u);
+    HwMmuOn   = (Cfg->CsmHwMmuEnable != 0u);
+    NicOn     = (Cfg->CsmNicEnable != 0u);
+    PxeOn     = (Cfg->CsmPxeEnable != 0u);
+    AudioOn   = (Cfg->CsmAudioEnable != 0u);
+    UsbOn     = (Cfg->CsmUsbEnable != 0u);
+    if (Cfg->CsmIsoName[0] != '\0') {
+      IsoStr = Cfg->CsmIsoName;
+    }
+  }
+
+  switch (BootMode) {
+    case 1u: ModeStr = "Legacy BIOS (INT 13h)"; break;
+    case 2u: ModeStr = "UEFI x64 (Class-2)";    break;
+    case 3u: ModeStr = "UEFI IA32 (Class-2)";   break;
+    default: ModeStr = "Auto (BIOS/UEFI)";      break;
+  }
+
+  switch (BootOrder) {
+    case AURORA_CSM_BOOT_ISO_FIRST: OrderStr = "ISO First";      break;
+    case AURORA_CSM_BOOT_USB_FIRST: OrderStr = "USB First";      break;
+    case AURORA_CSM_BOOT_HDD_FIRST: OrderStr = "SATA HDD First"; break;
+    case AURORA_CSM_BOOT_PXE:       OrderStr = "PXE Network";    break;
+    default:                        OrderStr = "Auto (ISO/USB)"; break;
+  }
+
+  if (NicOn && PxeOn) {
+    NetStr = "e1000/PXE";
+  } else if (NicOn) {
+    NetStr = "e1000";
+  } else if (PxeOn) {
+    NetStr = "PXE";
+  } else {
+    NetStr = "No-NIC";
+  }
+
+  if (Cfg == NULL || Cfg->CsmIsoName[0] == '\0') {
+    if (BootOrder == AURORA_CSM_BOOT_PXE) {
+      IsoStr = "PXE Network (e1000)";
+    } else if (BootOrder == AURORA_CSM_BOOT_USB_FIRST) {
+      IsoStr = "USB Drive (Auto)";
+    }
+  }
+
+  AsciiSPrint (Info.BoardLine, sizeof (Info.BoardLine), "%a-%a V6.0 2026", BoardTag, ModelTag);
+  if (VcpuCount > 0u) {
+    AsciiSPrint (Info.CpuLine, sizeof (Info.CpuLine), "APPLE SILICON x86-64 JIT (%u vCPU)", VcpuCount);
+  } else {
+    AsciiSPrint (Info.CpuLine, sizeof (Info.CpuLine), "APPLE SILICON x86-64 JIT (Auto SMP)");
+  }
+  AsciiSPrint (
+    Info.HostBusLine,
+    sizeof (Info.HostBusLine),
+    ", Host Bus %a/%a",
+    TsoOn ? "HW-TSO" : "DMB",
+    HwMmuOn ? "EL1" : "SoftTLB"
+    );
+  Info.RamKiB = RamMiB * 1024u;
+  AsciiSPrint (Info.PrimaryMaster, sizeof (Info.PrimaryMaster), "Apple ANS2 NVMe");
+  AsciiSPrint (Info.PrimarySlave, sizeof (Info.PrimarySlave), "%a", ModeStr);
+  AsciiSPrint (Info.SecondaryMaster, sizeof (Info.SecondaryMaster), "%a", IsoStr);
+  AsciiSPrint (
+    Info.SecondarySlave,
+    sizeof (Info.SecondarySlave),
+    "%a + %a",
+    TsoOn ? "HW-TSO" : "Soft-TSO",
+    HwMmuOn ? "EL1 4K/2M MMU" : "SoftTLB"
+    );
+  AsciiSPrint (Info.StatusLine1, sizeof (Info.StatusLine1), "Aurora EL2 Hypervisor : Active (TSO + SMP Ready)");
+  AsciiSPrint (
+    Info.StatusLine2,
+    sizeof (Info.StatusLine2),
+    "CSM Boot: %a | %a%a%a",
+    OrderStr,
+    NetStr,
+    AudioOn ? " + HDA" : "",
+    UsbOn ? " + xHCI" : ""
+    );
+  AsciiSPrint (Info.BiosIdLine, sizeof (Info.BiosIdLine), "2026-%a-i440FX-AURORA-CSM6-00", BoardTag);
+  Info.PromptMode = 0u;
+
+  Buf = AllocatePool (GopW * GopH * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Buf == NULL) {
+    AuroraDrawBootCornerBanner (TRUE, OutRect);
+    return;
+  }
+
+  AuroraRenderCsmPostScreen ((unsigned int *)Buf, (unsigned int)GopW, (unsigned int)GopH, (unsigned int)GopW, &Info);
+  if (!EFI_ERROR (Gop->Blt (Gop, Buf, EfiBltBufferToVideo, 0, 0, 0, 0, GopW, GopH, GopW * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL)))) {
+    OutRect->Gop   = Gop;
+    OutRect->X     = 0;
+    OutRect->Y     = 0;
+    OutRect->W     = GopW;
+    OutRect->H     = GopH;
+    OutRect->Drawn = TRUE;
+  }
+
+  FreePool (Buf);
+}
+
+STATIC
+VOID
 AuroraClearBootCornerBanner (
   IN OUT AURORA_BOOT_BANNER_RECT  *Rect
   )
@@ -2070,7 +2235,11 @@ AuroraCheckBiosBootRequest (
   if (TimeoutMs > 0 && gST->ConIn != NULL) {
     DEBUG ((DEBUG_ERROR, "[Bds] Aurora hotkey window (%u ms): F2/F12/DEL/B=Setup%a\n",
             TimeoutMs, CsmEnabled ? ", C=CSM" : ""));
-    AuroraDrawBootCornerBanner (CsmEnabled, &Banner);
+    if (CsmEnabled) {
+      AuroraDrawCsmPostScreen (HaveCfg ? &Cfg : NULL, &Banner);
+    } else {
+      AuroraDrawBootCornerBanner (FALSE, &Banner);
+    }
     while (ElapsedMs < TimeoutMs) {
       if (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
         if (CsmEnabled && (Key.UnicodeChar == L'c' || Key.UnicodeChar == L'C')) {
