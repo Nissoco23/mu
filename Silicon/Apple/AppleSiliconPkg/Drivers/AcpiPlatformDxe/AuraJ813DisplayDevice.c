@@ -28,7 +28,7 @@ ReadU32 (
   )
 {
   CONST VOID  *Property;
-  size_t      Length;
+  UINTN      Length;
 
   Property = dt_get_prop (Node, Name, &Length);
   if ((Property == NULL) || (Length != sizeof (*Value))) {
@@ -45,7 +45,7 @@ NodePresent (
   IN CONST CHAR8  *Node
   )
 {
-  size_t  Length;
+  UINTN  Length;
 
   return dt_get_prop (Node, "compatible", &Length) != NULL && Length != 0;
 }

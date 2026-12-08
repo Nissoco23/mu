@@ -400,7 +400,7 @@ AppleApplyUsbDisabledPolicy (
   AML_ROOT_NODE_HANDLE          Root = NULL;
   AML_NODE_HANDLE               Policy = NULL;
   CONST VOID                   *Property;
-  size_t                        Length;
+  UINTN                        Length;
   UINT32                        Disabled;
   EFI_STATUS                    Status;
 
@@ -497,7 +497,7 @@ AppleCpuFreqTableAdmitted (
   )
 {
   CONST VOID  *Property;
-  size_t       Length;
+  UINTN       Length;
   UINT32       Value;
 
   if (Size < sizeof (*Table)) {
@@ -544,7 +544,7 @@ AppleMtpTableAdmitted (
   )
 {
   CONST VOID  *Property;
-  size_t       Length;
+  UINTN       Length;
   UINT32       Disabled;
 
   if (Size < sizeof (*Table)) {
@@ -584,7 +584,7 @@ AppleN1TableAdmitted (
 {
   CONST VOID             *Record;
   CONST VOID             *Property;
-  size_t                  Length;
+  UINTN                  Length;
   UINT32                  Chip;
   UINT32                  Board;
   struct aura_n1_reader   Reader = { NULL, AuraN1Read32 };

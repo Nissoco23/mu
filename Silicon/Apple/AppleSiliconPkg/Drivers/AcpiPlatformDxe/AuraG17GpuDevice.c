@@ -147,7 +147,7 @@ AppleG17GpuTableAdmitted (
   BOOLEAN       Unified;
   BOOLEAN       Pooled;
   CONST CHAR8   *Hid;
-  size_t        PropertyLength;
+  UINTN        PropertyLength;
 
   if ((Size < sizeof (*Table)) || (Table->Length > Size)) {
     return FALSE;
