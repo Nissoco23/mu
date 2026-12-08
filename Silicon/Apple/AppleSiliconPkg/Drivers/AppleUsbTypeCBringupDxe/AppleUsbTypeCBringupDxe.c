@@ -466,10 +466,10 @@ STATIC VOID Dwc3ApplyCompactTunable(IN dt_node_t *Node, IN CONST CHAR8 *PropName
 STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
                                              OUT UINTN *PipeHandlerOut,
                                              OUT UINTN *Usb2PhyOut,
-                                             OUT BOOLEAN *IsT8020Out) {
                                              OUT UINTN *Usb2EvtOut,
                                              OUT BOOLEAN *IsT8142Out,
-                                             OUT BOOLEAN *IsT8122Out) {
+                                             OUT BOOLEAN *IsT8122Out,
+                                             OUT BOOLEAN *IsT8020Out) {
   CHAR8      NodeName[31];
   dt_node_t  *DrdNode;
   dt_node_t  *PhyNode;
@@ -578,9 +578,9 @@ STATIC EFI_STATUS AtcPhyReleaseDwc3AfterDart(IN UINT32 PortIndex,
 //
 STATIC EFI_STATUS AtcPhyPowerOnUsb2AfterDwc3Release(IN UINT32 PortIndex,
                                                     IN UINTN Usb2Phy,
-                                                    IN BOOLEAN IsT8020) {
                                                     IN UINTN Usb2Evt,
-                                                    IN BOOLEAN UseUsb2Evt) {
+                                                    IN BOOLEAN UseUsb2Evt,
+                                                    IN BOOLEAN IsT8020) {
   UINT32 Ctl;
   UINT32 SigBits = ATCPHY_USB2PHY_SIG_VBUS |
                    (IsT8020 ? ATCPHY_USB2PHY_SIG_HOST : 0u);
@@ -1386,16 +1386,14 @@ AppleUsbTypeCBringupDxeInitializeUsbController(IN UINT32 PortIndex,
   // instances before this helper releases it.  Release happens immediately
   // before generic DWC3 core init and is reasserted if that init fails.
   //
-  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &IsT8020);
-  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &Usb2Evt, &IsT8142, &IsT8122);
+  Status = AtcPhyReleaseDwc3AfterDart(PortIndex, &PipeHandler, &Usb2Phy, &Usb2Evt, &IsT8142, &IsT8122, &IsT8020);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "reset/DART handoff failed: %r\n", PortIndex, Status));
     return Status;
   }
 
-  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, IsT8020);
-  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, Usb2Evt, (IsT8142 || IsT8122));
+  Status = AtcPhyPowerOnUsb2AfterDwc3Release(PortIndex, Usb2Phy, Usb2Evt, (IsT8142 || IsT8122), IsT8020);
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "AppleUsbTypeCBringupDxeInitializeUsbController: port %d "
            "USB2 PHY power-on failed: %r\n", PortIndex, Status));

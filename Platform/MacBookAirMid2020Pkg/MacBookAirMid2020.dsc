@@ -44,15 +44,12 @@
 
 [BuildOptions.common]
   GCC:*_*_AARCH64_CC_FLAGS = -DSILICON_PLATFORM=8103
-  *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS -DNTASI_J813_PMCCNTR_EMULATION=1 -DT810X_MADT_OMIT_GIC_ITS=1
+  *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES -D HAS_MEMCPY_INTRINSICS -DNTASI_J813_PMCCNTR_EMULATION=1 -DT810X_MADT_OMIT_GIC_ITS=1 -DJ313_UNIFIED_LOADER_PROBE=1
   *_*_*_PP_FLAGS = -DNTASI_J813_PMCCNTR_EMULATION=1 -DT810X_MADT_OMIT_GIC_ITS=1
+  *_*_*_ASLCC_FLAGS = -DT810X_MADT_OMIT_GIC_ITS=1
 
 [PcdsFixedAtBuild.common]
   gEfiMdeModulePkgTokenSpaceGuid.PcdResetOnMemoryTypeInformationChange|FALSE
-  gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemFamily|"MacBook Air"
-  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|2560
-  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|1600
-  gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferPixelBpp|30
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModel|"MacBook Air (Mid 2020)"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber|"MacBookAir10,1"
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"MacBook Air (MacBookAir10,1)"
@@ -73,20 +70,11 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|2
 
-[PcdsDynamicDefault.common]
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|0
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|0
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|0
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|0
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutRow|0
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutColumn|0
-  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|0
-  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|0
-
 [Components.common]
 
   MacBookAirMid2020Pkg/AcpiTables/DeviceAcpiTables.inf
 
+!include MacBookAirFamilyPkg/MacBookAirFamily.dsc.inc
 !include T810XFamilyPkg/T810XFamilyPkg.dsc.inc
 !include AppleSiliconPkg/AppleSiliconPkg.dsc.inc
 !include AppleSiliconPkg/FrontpageDsc.inc
