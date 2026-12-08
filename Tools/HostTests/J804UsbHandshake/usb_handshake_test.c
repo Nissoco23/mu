@@ -95,10 +95,16 @@ main (void)
   expect ("drd0 bit", p, 40, J804UsbHandshakeBadPorts);
   build (p, 0x3, 995, xb, xs, db, dt);
   expect ("drd0 + drd1", p, 40, J804UsbHandshakeBadPorts);
-  build (p, 0x8, 995, xb, xs, db, dt);
-  expect ("drd3 only", p, 40, J804UsbHandshakeBadPorts);
+  build (p, 0x8, 997, 0x412430000ULL, xs, db, dt);
+  expect ("drd3 only", p, 40, J804UsbHandshakeOk);
+  build (p, 0x8, 995, 0x412430000ULL, xs, db, dt);
+  expect ("drd3 with wrong GSIV", p, 40, J804UsbHandshakeBadGsiv);
   build (p, 0xA, 995, xb, xs, db, dt);
-  expect ("drd1 + drd3 (no XHC2 in this build)", p, 40, J804UsbHandshakeBadPorts);
+  expect ("drd1 + drd3", p, 40, J804UsbHandshakeOk);
+  build (p, 0xA, 995, xb, xs, 0x412000000ULL, 0x412434000ULL);
+  expect ("drd1 + drd3 DMA over XHC2", p, 40, J804UsbHandshakeBadDma);
+  build (p, 0x4, 995, xb, xs, db, dt);
+  expect ("drd2 bit", p, 40, J804UsbHandshakeBadPorts);
   build (p, 0x80000002u, 995, xb, xs, db, dt);
   expect ("drd1 + high bit", p, 40, J804UsbHandshakeBadPorts);
 

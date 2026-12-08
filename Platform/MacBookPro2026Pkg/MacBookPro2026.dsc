@@ -320,6 +320,7 @@
 !endif
 !if $(J804_WINDOWS_USB) == TRUE
   MacBookPro2026Pkg/AcpiTables/J804Xhc1Ssdt.inf
+  MacBookPro2026Pkg/AcpiTables/J804Xhc3Ssdt.inf
   MacBookPro2026Pkg/Drivers/J804XhciAcpiDxe/J804XhciAcpiDxe.inf
 !endif
 !if $(J804_WINDOWS_GPU) == TRUE

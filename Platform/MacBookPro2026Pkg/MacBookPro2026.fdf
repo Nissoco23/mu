@@ -52,6 +52,12 @@ DATA = {
   0x30, 0xa4, 0x40, 0x00,                         # 0x40A430000 >> 12
   0xe3, 0x03, 0x00, 0x00                          # GSIV 995
 }
+0x000000130|0x000000010
+DATA = {
+  0x4a, 0x38, 0x30, 0x34, 0x55, 0x53, 0x42, 0x33, # "J804USB3"
+  0x30, 0x24, 0x41, 0x00,                         # 0x412430000 >> 12
+  0xe5, 0x03, 0x00, 0x00                          # GSIV 997
+}
 !endif
 
 !if $(J804_WINDOWS_INPUT) == TRUE
@@ -195,6 +201,7 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   # handshake (J804XhciAcpiDxe).
   INF MacBookPro2026Pkg/Drivers/J804XhciAcpiDxe/J804XhciAcpiDxe.inf
   INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804Xhc1Ssdt.inf
+  INF RuleOverride=ACPITABLE MacBookPro2026Pkg/AcpiTables/J804Xhc3Ssdt.inf
 !endif
 !if $(J804_WINDOWS_GPU) == TRUE
   # G0: \_SB.GPU0 in its own SSDT template, patched from the carrier's GPU

@@ -125,27 +125,47 @@ J804UsbParseHandshake (
   Parsed.DmaBase  = J804UsbLe (Bytes + 0x18, 8);
   Parsed.DmaTop   = J804UsbLe (Bytes + 0x20, 8);
 
-  if (Parsed.PortMask != J804_USB_PORT_DRD1) {
+  if ((Parsed.PortMask == 0) ||
+      ((Parsed.PortMask & ~(UINT32)(J804_USB_PORT_DRD1 | J804_USB_PORT_DRD3)) != 0))
+  {
     return J804UsbHandshakeBadPorts;
   }
 
-  if (Parsed.Gsiv != J804_GSIV_XHC1) {
-    return J804UsbHandshakeBadGsiv;
-  }
+  if ((Parsed.PortMask & J804_USB_PORT_DRD1) != 0) {
+    if (Parsed.Gsiv != J804_GSIV_XHC1) {
+      return J804UsbHandshakeBadGsiv;
+    }
 
-  if ((Parsed.XhciBase != J804_XHC1_BASE) || (Parsed.XhciSize != J804_XHC_SIZE)) {
-    return J804UsbHandshakeBadXhci;
+    if ((Parsed.XhciBase != J804_XHC1_BASE) || (Parsed.XhciSize != J804_XHC_SIZE)) {
+      return J804UsbHandshakeBadXhci;
+    }
+  } else {
+    if (Parsed.Gsiv != J804_GSIV_XHC2) {
+      return J804UsbHandshakeBadGsiv;
+    }
+
+    if ((Parsed.XhciBase != J804_XHC2_BASE) || (Parsed.XhciSize != J804_XHC_SIZE)) {
+      return J804UsbHandshakeBadXhci;
+    }
   }
 
   if ((Parsed.DmaBase >= Parsed.DmaTop) ||
       ((Parsed.DmaBase & (J804_USB_DMA_ALIGN - 1)) != 0) ||
       ((Parsed.DmaTop & (J804_USB_DMA_ALIGN - 1)) != 0) ||
-      J804UsbRangesOverlap (
-        Parsed.DmaBase,
-        Parsed.DmaTop,
-        J804_XHC1_BASE,
-        J804_XHC1_BASE + J804_XHC_SIZE
-        ))
+      (((Parsed.PortMask & J804_USB_PORT_DRD1) != 0) &&
+       J804UsbRangesOverlap (
+         Parsed.DmaBase,
+         Parsed.DmaTop,
+         J804_XHC1_BASE,
+         J804_XHC1_BASE + J804_XHC_SIZE
+         )) ||
+      (((Parsed.PortMask & J804_USB_PORT_DRD3) != 0) &&
+       J804UsbRangesOverlap (
+         Parsed.DmaBase,
+         Parsed.DmaTop,
+         J804_XHC2_BASE,
+         J804_XHC2_BASE + J804_XHC_SIZE
+         )))
   {
     return J804UsbHandshakeBadDma;
   }

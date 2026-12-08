@@ -81,5 +81,20 @@ DefinitionBlock ("", "SSDT", 2, "AURORA", "J804AUD0", 1)
                 }
             })
         }
+
+        // Resource-less AOP Sensors consumer node: AppleAopSensors.sys connects
+        // over AppleAopAudio's GUID_DEVINTERFACE_APPLE_AOP_AUDIO broker surface
+        // without contending for AOP MMIO or dart-sbr ownership.
+        Device (AOPS)
+        {
+            Name (_HID, "AURA8156")
+            Name (_UID, Zero)
+            Name (_CCA, One)
+            Name (_STA, 0x0F)
+
+            Name (_CRS, ResourceTemplate ()
+            {
+            })
+        }
     }
 }

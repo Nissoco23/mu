@@ -178,7 +178,7 @@
 // described; usb-drd3 (J804_XHC2_BASE, GSIV 997) is not in this build.
 //
 #define J804_XHC1_BASE         0x40A430000   // usb-drd1 xHCI (dwc3 +0x0..+0x7FFF)
-#define J804_XHC2_BASE         0x412430000   // usb-drd3, not described by any build yet
+#define J804_XHC2_BASE         0x412430000   // usb-drd3 xHCI (dwc3 +0x0..+0x7FFF)
 #define J804_XHC_SIZE          0x8000        // two 16 KiB stage-2 pages
 
 //
@@ -211,6 +211,7 @@
 // 0x130 is kept for a later usb-drd3 marker ("J804USB3").
 //
 #define J804_USB_FD_MARKER_OFFSET    0x120
+#define J804_USB3_FD_MARKER_OFFSET   0x130
 
 //
 // G0: the carrier-admitted G18 GPU (the carrier's G0 contract, mirrored in

@@ -43,13 +43,20 @@ STATIC CONST EFI_GUID  mJ804Xhc1Ssdt = {
   0xf6d32646, 0x0922, 0x4ef3, { 0x83, 0x37, 0xf5, 0x78, 0x0e, 0x98, 0xb3, 0x45 }
 };
 
+//
+// MacBookPro2026Pkg/AcpiTables/J804Xhc3Ssdt.inf FILE_GUID.
+//
+STATIC CONST EFI_GUID  mJ804Xhc3Ssdt = {
+  0x8a4e6d31, 0x5f2b, 0x4c79, { 0xb1, 0x04, 0x7e, 0x3a, 0x9c, 0x5d, 0x2f, 0x18 }
+};
+
 STATIC CONST CHAR8  *mJ804UsbHandshakeError[] = {
   "ok",
   "length is not 40 bytes",
-  "port mask is not 0x2 (usb-drd1 only in this build)",
-  "GSIV differs from J804_GSIV_XHC1",
-  "xHCI base/size differ from J804_XHC1_BASE/J804_XHC_SIZE",
-  "DMA window empty, unaligned or overlapping the xHCI window",
+  "port mask is not a non-empty subset of usb-drd1/usb-drd3 (0x2/0x8/0xA)",
+  "GSIV differs from expected port GSIV",
+  "xHCI base/size differ from expected port window",
+  "DMA window empty, unaligned or overlapping an enabled xHCI window",
 };
 
 STATIC
@@ -112,11 +119,26 @@ J804UsbCheckGcd (
       Status = EFI_ACCESS_DENIED;
     }
 
-    if (J804UsbRangesOverlap (Base, Base + Length, J804_XHC1_BASE, J804_XHC1_BASE + J804_XHC_SIZE)) {
+    if (((Handshake->PortMask & J804_USB_PORT_DRD1) != 0) &&
+        J804UsbRangesOverlap (Base, Base + Length, J804_XHC1_BASE, J804_XHC1_BASE + J804_XHC_SIZE))
+    {
       DEBUG ((
         DEBUG_ERROR,
-        "J804_WINDOWS_USB refused: the xHCI window 0x%lx is RAM in the GCD map (0x%lx+0x%lx)\n",
+        "J804_WINDOWS_USB refused: the XHC1 window 0x%lx is RAM in the GCD map (0x%lx+0x%lx)\n",
         (UINT64)J804_XHC1_BASE,
+        Base,
+        Length
+        ));
+      Status = EFI_ACCESS_DENIED;
+    }
+
+    if (((Handshake->PortMask & J804_USB_PORT_DRD3) != 0) &&
+        J804UsbRangesOverlap (Base, Base + Length, J804_XHC2_BASE, J804_XHC2_BASE + J804_XHC_SIZE))
+    {
+      DEBUG ((
+        DEBUG_ERROR,
+        "J804_WINDOWS_USB refused: the XHC2 window 0x%lx is RAM in the GCD map (0x%lx+0x%lx)\n",
+        (UINT64)J804_XHC2_BASE,
         Base,
         Length
         ));
@@ -238,16 +260,37 @@ J804XhciAcpiEntry (
     return Status;
   }
 
-  Status = LocateAndInstallAcpiFromFv (&mJ804Xhc1Ssdt);
-  DEBUG ((
-    DEBUG_INFO,
-    "J804_WINDOWS_USB: XHC1 published: xHCI 0x%lx/0x%lx GSIV %u DMA 0x%lx..0x%lx: %r\n",
-    Handshake.XhciBase,
-    Handshake.XhciSize,
-    Handshake.Gsiv,
-    Handshake.DmaBase,
-    Handshake.DmaTop,
-    Status
-    ));
+  Status = EFI_SUCCESS;
+  if ((Handshake.PortMask & J804_USB_PORT_DRD1) != 0) {
+    Status = LocateAndInstallAcpiFromFv (&mJ804Xhc1Ssdt);
+    DEBUG ((
+      DEBUG_INFO,
+      "J804_WINDOWS_USB: XHC1 published: xHCI 0x%lx/0x%lx GSIV %u DMA 0x%lx..0x%lx: %r\n",
+      (UINT64)J804_XHC1_BASE,
+      (UINT64)J804_XHC_SIZE,
+      (UINT32)J804_GSIV_XHC1,
+      Handshake.DmaBase,
+      Handshake.DmaTop,
+      Status
+      ));
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
+
+  if ((Handshake.PortMask & J804_USB_PORT_DRD3) != 0) {
+    Status = LocateAndInstallAcpiFromFv (&mJ804Xhc3Ssdt);
+    DEBUG ((
+      DEBUG_INFO,
+      "J804_WINDOWS_USB: XHC2 (usb-drd3) published: xHCI 0x%lx/0x%lx GSIV %u DMA 0x%lx..0x%lx: %r\n",
+      (UINT64)J804_XHC2_BASE,
+      (UINT64)J804_XHC_SIZE,
+      (UINT32)J804_GSIV_XHC2,
+      Handshake.DmaBase,
+      Handshake.DmaTop,
+      Status
+      ));
+  }
+
   return Status;
 }

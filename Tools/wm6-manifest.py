@@ -92,7 +92,10 @@ AHCI_MARKERS = ['J804_WINDOWS_AHCI: BootNext=Boot', 'J804_WINDOWS_AHCI refused']
 USB_FLAG = 'J804_WINDOWS_USB'
 USB_FD_MARKER_OFFSET = 0x120
 USB_FD_MARKER = b'J804USB1' + struct.pack('<II', 0x40A430000 >> 12, 995)
+USB3_FD_MARKER_OFFSET = 0x130
+USB3_FD_MARKER = b'J804USB3' + struct.pack('<II', 0x412430000 >> 12, 997)
 USB_SSDT_OEM_TABLE_ID = b'J804XHC1'
+USB3_SSDT_OEM_TABLE_ID = b'J804XHC3'
 USB_FV_DRIVERS = ('J804XhciAcpiDxe',)
 USB_MARKERS = ['J804_WINDOWS_USB: XHC1 published', 'J804_WINDOWS_USB refused']
 # The G0 GPU build (J804_WINDOWS_GPU=TRUE): Device (\_SB.GPU0) in its own
@@ -474,6 +477,7 @@ def main():
         if inp not in ('TRUE', 'FALSE'):
             failures.append(f'--build-flag {INPUT_FLAG}=TRUE|FALSE expected, got {inp!r}')
         wanted_ssdt = {USB_SSDT_OEM_TABLE_ID: ('XHC1', usb, USB_FLAG),
+                       USB3_SSDT_OEM_TABLE_ID: ('XHC2', usb, USB_FLAG),
                        GPU_SSDT_OEM_TABLE_ID: ('GPU0', gpu, GPU_FLAG),
                        INPUT_SSDT_OEM_TABLE_ID: ('INP0', inp, INPUT_FLAG),
                        N1_SSDT_OEM_TABLE_ID: ('N1PC', 'TRUE', 'J804_WINDOWS_N1'),
@@ -551,6 +555,11 @@ def main():
         if marker != expected:
             failures.append(f'{USB_FLAG}={usb} but FD offset 0x{USB_FD_MARKER_OFFSET:x} '
                             f'holds {marker.hex()} (expected {expected.hex()})')
+        marker3 = data[USB3_FD_MARKER_OFFSET:USB3_FD_MARKER_OFFSET + len(USB3_FD_MARKER)]
+        expected3 = USB3_FD_MARKER if usb == 'TRUE' else b'\xff' * len(USB3_FD_MARKER)
+        if marker3 != expected3:
+            failures.append(f'{USB_FLAG}={usb} but FD offset 0x{USB3_FD_MARKER_OFFSET:x} '
+                            f'holds {marker3.hex()} (expected {expected3.hex()})')
         names = {f['name'] for f in fvmain}
         for driver in USB_FV_DRIVERS:
             if (usb == 'TRUE') != (driver in names):
