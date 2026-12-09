@@ -441,8 +441,9 @@ SaveBiosConfig (
   Host->ConfigPersistedFound = TRUE;
   DEBUG ((
     DEBUG_ERROR,
-    "[AURORA SETUP] Saved config v%u: Virt=%u ArmOrder=%u ArmPath=%a CsmOrder=%u Scale=%u Dbg=%u Pool=%u Scanout=%u Perf=%u Fast=%u Splash=%u UsbBoot=%u EspSt=%r\r\n",
+    "[AURORA SETUP] Saved config v%u: Theme=%u Virt=%u ArmOrder=%u ArmPath=%a CsmOrder=%u Scale=%u Dbg=%u Pool=%u Scanout=%u Perf=%u Fast=%u Splash=%u UsbBoot=%u EspSt=%r\r\n",
     Host->State.Config.Version,
+    Host->State.Config.UiTheme,
     Host->State.Config.VirtualizationEnable,
     Host->State.Config.ArmBootDeviceOrder,
     Host->State.Config.ArmPreferredBootPath[0] != '\0' ? Host->State.Config.ArmPreferredBootPath : "<auto>",
@@ -1668,12 +1669,13 @@ BlitLogicalRectDirect (
         "................"
       };
       const char  *SprRow = Sprite[AbsY - S->MouseY];
+      UINT32      CurAcc  = AuroraBiosGetThemeAccentHi (&Host->State);
       INT32       Sx;
       for (Sx = 0; Sx < 16; Sx++) {
         INT32  Px = S->MouseX + Sx - X1;
         char   C  = SprRow[Sx];
         if (C == '.' || Px < 0 || Px >= Lw) continue;
-        Host->LogRowBuf[Px] = (C == 'X') ? 0x00000000u : ((C == 'O') ? 0x00FF8533u : 0x00FFFFFFu);
+        Host->LogRowBuf[Px] = (C == 'X') ? 0x00000000u : ((C == 'O') ? CurAcc : 0x00FFFFFFu);
       }
     }
 
@@ -2362,7 +2364,7 @@ AuroraBiosEntryPoint (
         }
         ClearGopScreen (Host->Gop);
         Host->State.FullRedrawNeeded = TRUE;
-        AuroraBiosSetStatus (&Host->State, "Returned from UEFI Shell", 0x00FF8533u);
+        AuroraBiosSetStatus (&Host->State, "Returned from UEFI Shell", AuroraBiosGetThemeAccentHi (&Host->State));
         break;
 
       case AURORA_ACTION_POWER_OFF:

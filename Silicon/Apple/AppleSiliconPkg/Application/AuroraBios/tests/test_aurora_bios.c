@@ -109,8 +109,9 @@ TestConfigAndUi (
   AURORA_BIOS_CONFIG Cfg;
 
   AuroraBiosConfigSetDefaults (&Cfg);
-  assert (Cfg.Version == 6u);
+  assert (Cfg.Version == 7u);
   assert (AuroraBiosConfigValidate (&Cfg));
+  assert (Cfg.UiTheme == AURORA_THEME_AURORA);
   assert (Cfg.KbdBacklightLevel == 3u);
   assert (Cfg.VirtualizationEnable == 1u);
   assert (Cfg.CsmEnable == 0u);
@@ -166,6 +167,17 @@ TestConfigAndUi (
   Cfg.CsmPxeEnable = 2u;
   AuroraBiosConfigFinalize (&Cfg);
   assert (!AuroraBiosConfigValidate (&Cfg));
+  Cfg.CsmPxeEnable = 1u;
+  Cfg.UiTheme = AURORA_THEME_ORANGE;
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (AuroraBiosConfigValidate (&Cfg));
+  Cfg.UiTheme = AURORA_THEME_COUNT;
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  Cfg.UiTheme = AURORA_THEME_AURORA;
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (AuroraBiosConfigValidate (&Cfg));
 
   AuroraBiosStateInit (&S, 2560, 1664);
   assert (S.Width == 1280 && S.Height == 800 && S.UiScale == 2 && S.TopInsetPx == 64);
@@ -239,10 +251,40 @@ TestConfigAndUi (
   Fb = (UINT32 *)calloc ((size_t)S.Width * (size_t)S.Height, sizeof (UINT32));
   assert (Fb != NULL);
 
-  // Render Easy Mode (with [NVMe]/[USB]/[PXE]/[SHELL] Boot Sequence badges)
+  // Render Easy Mode in default Aurora theme + verify live toggle to Classic Orange
+  assert (S.Config.UiTheme == AURORA_THEME_AURORA);
+  assert (AuroraBiosGetThemeAccentHi (&S) == 0x008AA4FFu);
   AuroraBiosRender (&S, Fb);
-  AuroraBiosDrawCursor (Fb, S.Width, S.Height, 620, 410);
-  SavePpm (PreviewDir, "easy_mode.ppm", Fb, S.Width, S.Height);
+  assert (Fb[100 * S.Width + 500] == 0x0003050Bu);  // Aurora midnight canvas
+  assert (Fb[51 * S.Width + (S.Width * 3) / 4] != 0x00FF8E3Cu);  // Cobalt-side streak, not orange
+  AuroraBiosDrawCursorThemed (Fb, S.Width, S.Height, 620, 410, AuroraBiosGetThemeAccentHi (&S));
+  SavePpm (PreviewDir, "easy_mode_aurora.ppm", Fb, S.Width, S.Height);
+
+  // Toggle BIOS Theme in Easy Mode (6th left-column dropdown: index 8 + 5 = 13) -> Classic Orange
+  S.FocusedCtrlIdx = 13;
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.UiTheme == AURORA_THEME_ORANGE);
+  assert (AuroraBiosGetThemeAccentHi (&S) == 0x00FF8533u);
+  assert (AuroraBiosCountModified (&S) == 1u);
+  AuroraBiosRender (&S, Fb);
+  assert (Fb[100 * S.Width + 500] == 0x00000000u);  // Classic pure black canvas
+  assert (Fb[51 * S.Width + (S.Width * 3) / 4] == 0x00FF8E3Cu);  // Classic molten orange streak
+  AuroraBiosDrawCursorThemed (Fb, S.Width, S.Height, 620, 410, AuroraBiosGetThemeAccentHi (&S));
+  SavePpm (PreviewDir, "easy_mode_orange.ppm", Fb, S.Width, S.Height);
+
+  // Switch back to Aurora theme via Left key
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Config.UiTheme == AURORA_THEME_AURORA);
+  assert (AuroraBiosCountModified (&S) == 0u);
+
+  // Verify zero control overlap at compact 1280x720 (1x scale) resolution too
+  {
+    AURORA_BIOS_STATE  S720;
+    AuroraBiosStateInit (&S720, 1280, 720);
+    S720.BootEntryCount = 4u;
+    AuroraBiosBuildLayout (&S720);
+    AssertNoControlOverlap (&S720);
+  }
 
   // Test switching to Advanced Mode via F2 key
   AuroraBiosHandleKey (&S, AURORA_KEY_F2);
@@ -265,6 +307,16 @@ TestConfigAndUi (
   assert (S.Config.VirtualizationEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.VirtualizationEnable == 1u);
+
+  // Toggle BIOS Theme row in Advanced -> Tweaker (9th setting: index 13 + 8 = 21)
+  S.FocusedCtrlIdx = 21;
+  assert (S.Config.UiTheme == AURORA_THEME_AURORA);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.UiTheme == AURORA_THEME_ORANGE);
+  AuroraBiosRender (&S, Fb);
+  SavePpm (PreviewDir, "advanced_mode_orange.ppm", Fb, S.Width, S.Height);
+  AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
+  assert (S.Config.UiTheme == AURORA_THEME_AURORA);
 
   // Exercise Advanced -> Settings tab (including v6 CSM Guest Peripherals & Networking)
   S.ActiveTab = AURORA_TAB_SETTINGS;

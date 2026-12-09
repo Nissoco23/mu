@@ -47,7 +47,7 @@ typedef bool      BOOLEAN;
 #define AURORA_BIOS_CONFIG_VAR_NAME  L"AuroraBiosConfig"
 #define AURORA_BIOS_CONFIG_ESP_PATH  L"\\EFI\\Aurora\\bios.cfg"
 #define AURORA_BIOS_CONFIG_MAGIC     0x41555242u  // 'AURB'
-#define AURORA_BIOS_CONFIG_VERSION   6u
+#define AURORA_BIOS_CONFIG_VERSION   7u
 
 // Aurora CSM UEFI Application FILE_GUID {9B4D7E21-5C3A-4F8B-A2D6-1E9F8C4A02C5}
 #define AURORA_CSM_FILE_GUID_INIT \
@@ -115,6 +115,11 @@ typedef bool      BOOLEAN;
 #define AURORA_DEBUG_ERRORS          0u
 #define AURORA_DEBUG_INFO            1u
 #define AURORA_DEBUG_VERBOSE         2u
+
+// Aurora UEFI Setup UI Themes
+#define AURORA_THEME_AURORA          0u  // Aurora Logo (Cobalt Sapphire + Sunrise Gold)
+#define AURORA_THEME_ORANGE          1u  // Classic Orange (Original Gigabyte-style)
+#define AURORA_THEME_COUNT           2u
 
 // Map AURORA_BIOS_CONFIG.SerialDebugLevel (0..2) to EDK2 DEBUG_* bitmask.
 static inline UINT32
@@ -228,6 +233,8 @@ typedef struct {
   UINT8   ArmBootDeviceOrder;   // 0=UEFI Order, 1=NVMe First, 2=USB First, 3=PXE Network
   char    ArmPreferredBootPath[96];  // e.g. \EFI\Microsoft\Boot\bootmgfw.efi
   char    ArmPreferredBootLabel[48]; // e.g. Windows Boot Manager (ARM64)
+  // UI Theme preference (v7): 0=Aurora (Logo Cobalt/Gold), 1=Classic Orange
+  UINT8   UiTheme;
   UINT32  Crc32;
 } AURORA_BIOS_CONFIG;
 #pragma pack(pop)
@@ -487,7 +494,23 @@ AuroraBiosRenderDynamicOnly (
   AURORA_DIRTY_RECT        OutRects[3]
   );
 
+// Active theme helpers for host blitter & status colors
+UINT32
+AuroraBiosGetThemeAccentHi (
+  const AURORA_BIOS_STATE  *State
+  );
+
 // Draw crisp pointer sprite on top of BackBuffer (or single scanline overlay)
+VOID
+AuroraBiosDrawCursorThemed (
+  UINT32  *BackBuffer,
+  INT32   Width,
+  INT32   Height,
+  INT32   MouseX,
+  INT32   MouseY,
+  UINT32  AccentHi
+  );
+
 VOID
 AuroraBiosDrawCursor (
   UINT32  *BackBuffer,

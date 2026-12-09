@@ -2587,6 +2587,7 @@ STATIC
 VOID
 AuroraDrawBootCornerBanner (
   IN  BOOLEAN                  CsmEnabled,
+  IN  UINT8                    UiTheme,
   OUT AURORA_BOOT_BANNER_RECT  *OutRect
   )
 {
@@ -2661,14 +2662,33 @@ AuroraDrawBootCornerBanner (
     for (Px = 0; Px < Bw; Px++) {
       EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *P = &Buf[Py * Bw + Px];
       if (Px < AccentW) {
-        // Aurora molten-orange left accent bar (#F26522)
-        P->Red = 0xF2; P->Green = 0x65; P->Blue = 0x22;
+        if (UiTheme == AURORA_THEME_ORANGE) {
+          // Classic Orange left accent bar (#F26522)
+          P->Red = 0xF2; P->Green = 0x65; P->Blue = 0x22;
+        } else {
+          // Aurora logo vertical sunrise-gold (#F5AF72) -> cobalt sapphire (#4764D1) accent bar
+          UINTN  T = (Bh > 1u) ? ((Py * 255u) / (Bh - 1u)) : 0u;
+          UINTN  Inv = 255u - T;
+          P->Red   = (UINT8)((0xF5u * Inv + 0x47u * T) / 255u);
+          P->Green = (UINT8)((0xAFu * Inv + 0x64u * T) / 255u);
+          P->Blue  = (UINT8)((0x72u * Inv + 0xD1u * T) / 255u);
+        }
       } else if (Py == 0 || Py + 1 == Bh || Px + 1 == Bw) {
-        // Subtle metallic hairline border (#38383E)
-        P->Red = 0x38; P->Green = 0x38; P->Blue = 0x3E;
+        if (UiTheme == AURORA_THEME_ORANGE) {
+          // Subtle metallic hairline border (#38383E)
+          P->Red = 0x38; P->Green = 0x38; P->Blue = 0x3E;
+        } else {
+          // Sapphire metallic hairline border (#2B4070)
+          P->Red = 0x2B; P->Green = 0x40; P->Blue = 0x70;
+        }
       } else {
-        // Obsidian card fill (#121216)
-        P->Red = 0x12; P->Green = 0x12; P->Blue = 0x16;
+        if (UiTheme == AURORA_THEME_ORANGE) {
+          // Obsidian card fill (#121216)
+          P->Red = 0x12; P->Green = 0x12; P->Blue = 0x16;
+        } else {
+          // Midnight obsidian-sapphire fill (#090F1E)
+          P->Red = 0x09; P->Green = 0x0F; P->Blue = 0x1E;
+        }
       }
     }
   }
@@ -2874,7 +2894,7 @@ AuroraDrawCsmPostScreen (
 
   Buf = AllocatePool (GopW * GopH * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
   if (Buf == NULL) {
-    AuroraDrawBootCornerBanner (TRUE, OutRect);
+    AuroraDrawBootCornerBanner (TRUE, (Cfg != NULL) ? Cfg->UiTheme : AURORA_THEME_AURORA, OutRect);
     return;
   }
 
@@ -2995,7 +3015,7 @@ AuroraCheckBiosBootRequest (
         if (CsmEnabled) {
           AuroraDrawCsmPostScreen (HaveCfg ? &Cfg : NULL, &Banner);
         } else {
-          AuroraDrawBootCornerBanner (FALSE, &Banner);
+          AuroraDrawBootCornerBanner (FALSE, HaveCfg ? Cfg.UiTheme : AURORA_THEME_AURORA, &Banner);
         }
       } else if (gST->ConOut != NULL) {
         gST->ConOut->OutputString (
