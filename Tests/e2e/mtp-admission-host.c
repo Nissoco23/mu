@@ -42,6 +42,9 @@ static const void *dt_get_prop(const char *path, const char *name, size_t *lengt
 static bool AppleN1TableAdmitted(const EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
     (void)table; (void)size; return true;
 }
+static bool AppleCppcTableAdmitted(const EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
+    (void)table; (void)size; return true;
+}
 static bool AppleG17GpuTableAdmitted(EFI_ACPI_DESCRIPTION_HEADER *table, UINTN size) {
     (void)table; (void)size; return true;
 }

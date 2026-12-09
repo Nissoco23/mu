@@ -528,6 +528,48 @@ AppleCpuFreqTableAdmitted (
   return TRUE;
 }
 
+// J813 CPPC (_CPC) table: published only when Aura hooked the CPPC page and says so
+// (/chosen/aura,windows-cppc-v1 = 1, aura src/hv/windows/hv_cppc_t8142.c). Without it Windows'
+// processor driver would write registers nothing backs.
+STATIC
+BOOLEAN
+AppleCppcTableAdmitted (
+  IN CONST EFI_ACPI_DESCRIPTION_HEADER  *Table,
+  IN UINTN                              Size
+  )
+{
+  CONST VOID  *Property;
+  UINTN       Length;
+  UINT32      Value;
+
+  if (Size < sizeof (*Table)) {
+    return FALSE;
+  }
+  if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+      (CompareMem (&Table->OemTableId, "J813CPPC", 8) != 0))
+  {
+    return TRUE;
+  }
+  Property = dt_get_prop ("/chosen", "aura,windows-cppc-v1", &Length);
+  if ((Property == NULL) || (Length != sizeof (Value))) {
+    return FALSE;
+  }
+  CopyMem (&Value, Property, sizeof (Value));
+  if (Value != 1) {
+    return FALSE;
+  }
+  Property = dt_get_prop ("/chosen", "chip-id", &Length);
+  if ((Property == NULL) || (Length != sizeof (Value))) {
+    return FALSE;
+  }
+  CopyMem (&Value, Property, sizeof (Value));
+  if (Value != FixedPcdGet32 (PcdAppleSocIdentifier)) {
+    return FALSE;
+  }
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPPC: SoC 0x%x _CPC page served; publishing J813CPPC\n", Value));
+  return TRUE;
+}
+
 STATIC
 BOOLEAN
 AppleMtpTableAdmitted (
@@ -717,6 +759,7 @@ AcpiPlatformEntryPoint (
         continue;
       }
       if (!AppleN1TableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
+          !AppleCppcTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleMtpTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleG17GpuTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||
           !AppleJ813DisplayTableAdmitted ((EFI_ACPI_DESCRIPTION_HEADER *)CurrentTable, Size) ||

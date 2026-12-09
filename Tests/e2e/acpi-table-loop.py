@@ -221,7 +221,10 @@ def extract(source):
     assert 'PcdDeviceAcpiTableStorageFile' in loop and 'AppleCpuFreqTableAdmitted' in loop
     assert 'AppleG17GpuTableAdmitted' in loop and 'AppleJ813DisplayTableAdmitted' in loop
     helpers = []
-    for name in ('AppleCpuFreqTableAdmitted', 'AppleMtpTableAdmitted', 'AppleAcpiPlatformChecksum'):
+    names = ['AppleCpuFreqTableAdmitted', 'AppleMtpTableAdmitted', 'AppleAcpiPlatformChecksum']
+    if '\nAppleCppcTableAdmitted (\n' in source:  # J813 CPPC gate, where the revision has it
+        names.insert(1, 'AppleCppcTableAdmitted')
+    for name in names:
         head = source.index(f'\n{name} (\n') + 1
         while True:
             prev = source.rindex('\n', 0, head - 1) + 1
@@ -364,8 +367,9 @@ def main():
                                    'FreePool, InstallAcpiTable, ADT (/chosen, /arm-io/sgx|dcp|disp0), '
                                    'GCD map, N1 admission, USB policy rewrite',
                'verbatim_from_source': ['device-table loop of AcpiPlatformEntryPoint',
-                                        'AppleCpuFreqTableAdmitted', 'AppleMtpTableAdmitted',
-                                        'AppleAcpiPlatformChecksum'] + list(UNITS.values()),
+                                        'AppleCpuFreqTableAdmitted', 'AppleCppcTableAdmitted',
+                                        'AppleMtpTableAdmitted', 'AppleAcpiPlatformChecksum'] +
+                                       list(UNITS.values()),
                'fixture': {lab: hashlib.sha256(t).hexdigest() for lab, t in rows},
                'sources': {}, 'runs': {}}
     for name in [SOURCE] + [DXE / n for n in UNITS.values()] + [HOST, HOST_H,
