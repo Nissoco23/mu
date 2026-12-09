@@ -116,6 +116,23 @@ typedef bool      BOOLEAN;
 #define AURORA_DEBUG_INFO            1u
 #define AURORA_DEBUG_VERBOSE         2u
 
+// Map AURORA_BIOS_CONFIG.SerialDebugLevel (0..2) to EDK2 DEBUG_* bitmask.
+static inline UINT32
+AuroraBiosDebugLevelToMask (
+  UINT8  SerialDebugLevel
+  )
+{
+  switch (SerialDebugLevel) {
+    case AURORA_DEBUG_ERRORS:
+      return 0x80000000u;  // DEBUG_ERROR
+    case AURORA_DEBUG_VERBOSE:
+      return 0x804000FFu;  // ERROR|INFO|WARN|INIT|LOAD|FS|BLKIO|VARIABLE|DISPATCH
+    case AURORA_DEBUG_INFO:
+    default:
+      return 0x80000043u;  // DEBUG_ERROR | DEBUG_INFO | DEBUG_WARN | DEBUG_INIT
+  }
+}
+
 // Top-Level Modes (Gigabyte 1:1 Easy Mode / Advanced Mode)
 typedef enum {
   AURORA_MODE_EASY     = 0,
@@ -370,10 +387,15 @@ typedef struct {
 } AURORA_BIOS_STATE;
 
 // Map KbdBacklightLevel (0..4) -> PWM brightness (0..255)
-UINT32
+static inline UINT32
 AuroraBiosKblLevelToPwm (
   UINT8  Level
-  );
+  )
+{
+  static const UINT32  Table[5] = { 0u, 64u, 128u, 192u, 255u };
+
+  return (Level < 5u) ? Table[Level] : 192u;
+}
 
 // Config helpers
 UINT32

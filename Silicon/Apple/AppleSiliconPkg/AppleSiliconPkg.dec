@@ -31,6 +31,9 @@
   # Persistent non-volatile UEFI variable synchronization backed by the GPT ESP.
   gAppleEspNvramProtocolGuid = { 0x9c4e7b21, 0x6f18, 0x4b93, { 0xa5, 0x3d, 0x22, 0x80, 0x4f, 0xc1, 0x9e, 0x67 } }
 
+  # Shared dynamic DXE debug print error-level state updated by AuroraBios SerialDebugLevel.
+  gAppleDebugLevelProtocolGuid = { 0x6e4a2c19, 0x8b35, 0x4d7e, { 0x91, 0x4b, 0x3c, 0x72, 0x8a, 0x5f, 0x10, 0xd8 } }
+
 [PcdsFixedAtBuild.common]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier|0|UINT32|0x0000389e
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartBase|0|UINT64|0x00003900

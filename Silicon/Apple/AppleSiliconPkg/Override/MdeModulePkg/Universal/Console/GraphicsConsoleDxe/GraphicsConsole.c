@@ -8,6 +8,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include "GraphicsConsole.h"
+#include <AuroraBiosConfigRead.h>
 
 //
 // Graphics Console Device Private Data template
@@ -238,12 +239,24 @@ InitializeGraphicsConsoleTextMode (
   //
   // Compute a safe integer glyph scale factor while keeping the native GOP
   // framebuffer 1:1 for OS boot loaders and direct-framebuffer consumers.
+  // Honor runtime AuroraBios ConsoleScaleMode (1x/2x) when persisted in NVRAM;
+  // otherwise fall back to the board's build-time PcdConsoleScaleDivisor.
   //
-  GlyphScale = GraphicsConsoleComputeScale (
-                 HorizontalResolution,
-                 VerticalResolution,
-                 PcdGet32 (PcdConsoleScaleDivisor)
-                 );
+  {
+    UINT32              RequestedScale;
+    AURORA_BIOS_CONFIG  BiosCfg;
+
+    RequestedScale = PcdGet32 (PcdConsoleScaleDivisor);
+    if (AuroraReadBiosConfigFromNvram (&BiosCfg)) {
+      RequestedScale = (UINT32)BiosCfg.ConsoleScaleMode;
+    }
+
+    GlyphScale = GraphicsConsoleComputeScale (
+                   HorizontalResolution,
+                   VerticalResolution,
+                   RequestedScale
+                   );
+  }
   CellWidth  = EFI_GLYPH_WIDTH * GlyphScale;
   CellHeight = EFI_GLYPH_HEIGHT * GlyphScale;
 

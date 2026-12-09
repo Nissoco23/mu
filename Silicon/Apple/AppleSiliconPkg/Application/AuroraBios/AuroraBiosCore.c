@@ -265,17 +265,8 @@ BiosFmt2D (
 }
 
 // ---------------------------------------------------------------------------
-// Backlight Level Mapping & Configuration CRC32
+// Configuration CRC32
 // ---------------------------------------------------------------------------
-UINT32
-AuroraBiosKblLevelToPwm (
-  UINT8  Level
-  )
-{
-  static const UINT32  Table[5] = { 0u, 64u, 128u, 192u, 255u };
-  return (Level < 5u) ? Table[Level] : 192u;
-}
-
 UINT32
 AuroraBiosCrc32 (
   const VOID  *Data,
@@ -371,11 +362,18 @@ AuroraBiosConfigValidate (
   }
   if (Cfg->PerformanceProfile > AURORA_PROFILE_QUIET ||
       Cfg->BootTimeoutSec > 10u ||
+      Cfg->FastBoot > 1u ||
+      Cfg->BootSplashLogo > 1u ||
       Cfg->DefaultBootTarget > AURORA_BOOT_TARGET_CSM ||
+      Cfg->GpuLocalPoolEnable > 1u ||
       Cfg->ConsoleScaleMode < 1u || Cfg->ConsoleScaleMode > 2u ||
       Cfg->MouseSpeed < 1u || Cfg->MouseSpeed > 10u ||
       Cfg->SerialDebugLevel > AURORA_DEBUG_VERBOSE ||
+      Cfg->UsbHidAutoConnect > 1u ||
+      Cfg->ExternalUsbBoot > 1u ||
+      Cfg->EnterBiosOnce > 1u ||
       Cfg->KbdBacklightLevel > 4u ||
+      Cfg->DirectScanout > 1u ||
       Cfg->VirtualizationEnable > 1u ||
       Cfg->CsmEnable > 1u ||
       Cfg->CsmBootMode > AURORA_CSM_MODE_UEFI_IA32 ||
@@ -2521,14 +2519,21 @@ RenderEasyMode (
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 0 * 24, COL_TEXT_PRI, Tmp);
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 1 * 24, COL_TEXT_MUTED, "GPU_POOL");
-      if (State->Info.GpuPoolActive) {
-        UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u;
+      if (State->Config.GpuLocalPoolEnable == 0u) {
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_TEXT_MUTED, "Disabled");
+      } else if (State->Info.GpuPoolActive) {
+        UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 1024u;
         BiosFmtU32 (Num, sizeof (Num), PoolMb);
         BiosStrCpy (Tmp, sizeof (Tmp), Num);
         BiosStrCat (Tmp, sizeof (Tmp), " MB Reserved");
         DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_ORANGE_HI, Tmp);
+      } else if (State->Info.GpuPoolMiB > 0u) {
+        BiosFmtU32 (Num, sizeof (Num), State->Info.GpuPoolMiB);
+        BiosStrCpy (Tmp, sizeof (Tmp), Num);
+        BiosStrCat (Tmp, sizeof (Tmp), " MB @ OS Boot");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_ORANGE_HI, Tmp);
       } else {
-        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_TEXT_MUTED, "Disabled");
+        DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Sy + 1 * 24, COL_TEXT_MUTED, "No GPU Handoff");
       }
 
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Lx + 12, Sy + 2 * 24, COL_TEXT_MUTED, "DISPLAY");
@@ -2585,7 +2590,14 @@ RenderEasyMode (
     // Row 2 Col 1: GPU Local Pool
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, C1, R2, COL_TEXT_SEC, "GPU Local Pool");
     {
-      UINT32  PoolMb = State->Info.GpuPoolActive ? ((State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u) : 0u;
+      UINT32  PoolMb = 0u;
+      if (State->Config.GpuLocalPoolEnable != 0u) {
+        if (State->Info.GpuPoolActive) {
+          PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 1024u;
+        } else if (State->Info.GpuPoolMiB > 0u) {
+          PoolMb = State->Info.GpuPoolMiB;
+        }
+      }
       BiosFmtU32 (Num, sizeof (Num), PoolMb);
       BiosStrCat (Num, sizeof (Num), ".0");
       DrawTextFace (Buf, W, H, &mAuroraFontHero, C1, R2 + 18, COL_WHITE, Num);
@@ -2701,10 +2713,33 @@ RenderEasyMode (
     DrawGigabyteCard (Buf, W, H, Col3X, MidY, Col3W, MidH, "Boot Sequence");
     DrawDriveIcon (Buf, W, H, Col3X + 18, MidY + 18);
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Col3X + 56, MidY + 20, COL_TEXT_MUTED, "Primary Boot Device");
-    if (State->BootEntryCount > 0u) {
-      DrawTextClipped (Buf, W, H, &mAuroraFontBody, Col3X + 56, MidY + 38, Col3W - 68, COL_WHITE, State->BootEntries[0].Description);
-    } else {
-      DrawTextFace (Buf, W, H, &mAuroraFontBody, Col3X + 56, MidY + 38, COL_TEXT_MUTED, "No UEFI Entries");
+    {
+      const char  *PrimaryLabel = NULL;
+      if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_SHELL) {
+        PrimaryLabel = "UEFI Internal Shell";
+      } else if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_BIOS) {
+        PrimaryLabel = "Aurora UEFI Setup";
+      } else if (State->Config.DefaultBootTarget == AURORA_BOOT_TARGET_CSM && State->Config.CsmEnable != 0u) {
+        PrimaryLabel = "Aurora CSM (x86/x64)";
+      } else if (State->Config.ArmPreferredBootLabel[0] != '\0') {
+        PrimaryLabel = State->Config.ArmPreferredBootLabel;
+      } else {
+        UINT32  Bi;
+        for (Bi = 0u; Bi < State->BootEntryCount; Bi++) {
+          if (!State->BootEntries[Bi].IsShell) {
+            PrimaryLabel = State->BootEntries[Bi].Description;
+            break;
+          }
+        }
+        if (PrimaryLabel == NULL && State->BootEntryCount > 0u) {
+          PrimaryLabel = State->BootEntries[0].Description;
+        }
+      }
+      if (PrimaryLabel != NULL) {
+        DrawTextClipped (Buf, W, H, &mAuroraFontBody, Col3X + 56, MidY + 38, Col3W - 68, COL_WHITE, PrimaryLabel);
+      } else {
+        DrawTextFace (Buf, W, H, &mAuroraFontBody, Col3X + 56, MidY + 38, COL_TEXT_MUTED, "No UEFI Entries");
+      }
     }
     FillRect (Buf, W, H, Col3X + 10, MidY + 62, Col3W - 20, 1, COL_DIVIDER);
   }
@@ -2846,14 +2881,21 @@ RenderAdvancedMode (
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx,         Hy + 2 * 28, COL_TEXT_PRI, Tmp);
 
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 3 * 28, COL_TEXT_MUTED, "GPU Local Pool");
-    if (State->Info.GpuPoolActive) {
-      UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 512u;
+    if (State->Config.GpuLocalPoolEnable == 0u) {
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_TEXT_MUTED, "Off");
+    } else if (State->Info.GpuPoolActive) {
+      UINT32  PoolMb = (State->Info.GpuPoolMiB > 0u) ? State->Info.GpuPoolMiB : 1024u;
       BiosFmtU32 (Num, sizeof (Num), PoolMb);
       BiosStrCpy (Tmp, sizeof (Tmp), Num);
       BiosStrCat (Tmp, sizeof (Tmp), " MB Active");
       DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_ORANGE_HI, Tmp);
+    } else if (State->Info.GpuPoolMiB > 0u) {
+      BiosFmtU32 (Num, sizeof (Num), State->Info.GpuPoolMiB);
+      BiosStrCpy (Tmp, sizeof (Tmp), Num);
+      BiosStrCat (Tmp, sizeof (Tmp), " MB @ Boot");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_ORANGE_HI, Tmp);
     } else {
-      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_TEXT_MUTED, "Off");
+      DrawTextFace (Buf, W, H, &mAuroraFontSmall, Vx, Hy + 3 * 28, COL_TEXT_MUTED, "Unavailable");
     }
 
     DrawTextFace (Buf, W, H, &mAuroraFontSmall, SideX + 14, Hy + 4 * 28, COL_TEXT_MUTED, "MTP Keyboard");

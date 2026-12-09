@@ -436,6 +436,7 @@
 
   # Services tables/Entry points
   RegisterFilterLib           |MdePkg/Library/RegisterFilterLibNull/RegisterFilterLibNull.inf
+  AuroraKblHwLib              |AppleSiliconPkg/Library/AuroraKblHwLib/AuroraKblHwLib.inf
 
 
 [LibraryClasses.common.SEC]
@@ -449,6 +450,7 @@
 
 [LibraryClasses.common.DXE_CORE]
 
+  DebugPrintErrorLevelLib|AppleSiliconPkg/Library/AppleDynamicDebugPrintErrorLevelLib/AppleDynamicDebugPrintErrorLevelLib.inf
   DebugAgentLib|DebuggerFeaturePkg/Library/DebugAgent/DebugAgentDxe.inf
   HobLib|MdePkg/Library/DxeCoreHobLib/DxeCoreHobLib.inf
   MemoryAllocationLib|MdeModulePkg/Library/DxeCoreMemoryAllocationLib/DxeCoreMemoryAllocationLib.inf
@@ -459,6 +461,7 @@
   PerformanceLib|MdeModulePkg/Library/DxeCorePerformanceLib/DxeCorePerformanceLib.inf
 
 [LibraryClasses.common.UEFI_APPLICATION]
+  DebugPrintErrorLevelLib|AppleSiliconPkg/Library/AppleDynamicDebugPrintErrorLevelLib/AppleDynamicDebugPrintErrorLevelLib.inf
   UefiDecompressLib|MdePkg/Library/BaseUefiDecompressLib/BaseUefiTianoCustomDecompressLib.inf
   PerformanceLib|MdeModulePkg/Library/DxePerformanceLib/DxePerformanceLib.inf
   MemoryAllocationLib|MdePkg/Library/UefiMemoryAllocationLib/UefiMemoryAllocationLib.inf
@@ -510,6 +513,7 @@
 
 [LibraryClasses.common.UEFI_DRIVER]
 
+  DebugPrintErrorLevelLib|AppleSiliconPkg/Library/AppleDynamicDebugPrintErrorLevelLib/AppleDynamicDebugPrintErrorLevelLib.inf
   ReportStatusCodeLib|MdeModulePkg/Library/DxeReportStatusCodeLib/DxeReportStatusCodeLib.inf
   UefiDecompressLib|MdePkg/Library/BaseUefiDecompressLib/BaseUefiTianoCustomDecompressLib.inf
   ExtractGuidedSectionLib|MdePkg/Library/DxeExtractGuidedSectionLib/DxeExtractGuidedSectionLib.inf
@@ -524,6 +528,7 @@
 
 [LibraryClasses.common.DXE_DRIVER]
 
+  DebugPrintErrorLevelLib|AppleSiliconPkg/Library/AppleDynamicDebugPrintErrorLevelLib/AppleDynamicDebugPrintErrorLevelLib.inf
   ReportStatusCodeLib|MdeModulePkg/Library/DxeReportStatusCodeLib/DxeReportStatusCodeLib.inf
   SecurityManagementLib|MdeModulePkg/Library/DxeSecurityManagementLib/DxeSecurityManagementLib.inf
   PerformanceLib|MdeModulePkg/Library/DxePerformanceLib/DxePerformanceLib.inf

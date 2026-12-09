@@ -20,6 +20,7 @@
 #include <Library/MsBootPolicyLib.h>                  // Current runtime mode.
 #include <Library/DeviceBootManagerLib.h>
 #include <Library/MsPlatformDevicesLib.h>
+#include <AuroraBiosConfigRead.h>
 
 static BOOT_SEQUENCE  BootSequenceUPH[] = {
   MsBootUSB,
@@ -240,6 +241,25 @@ MsBootPolicyLibIsDevicePathBootable (
     }
   } else {
     DEBUG ((DEBUG_INFO, "No SD Card check enabled.\n"));
+  }
+
+  if (rc) {
+    AURORA_BIOS_CONFIG  BiosCfg;
+    if (AuroraReadBiosConfigFromNvram (&BiosCfg) && (BiosCfg.ExternalUsbBoot == 0u)) {
+      EFI_DEVICE_PATH_PROTOCOL  *Node = DevicePath;
+      while (!IsDevicePathEnd (Node)) {
+        if ((Node->Type == MESSAGING_DEVICE_PATH) &&
+            ((Node->SubType == MSG_USB_DP) ||
+             (Node->SubType == MSG_USB_WWID_DP) ||
+             (Node->SubType == MSG_USB_CLASS_DP)))
+        {
+          DEBUG ((DEBUG_INFO, "Boot from USB device prevented by AuroraBios ExternalUsbBoot=Disabled\n"));
+          rc = FALSE;
+          break;
+        }
+        Node = NextDevicePathNode (Node);
+      }
+    }
   }
 
   if (rc) {

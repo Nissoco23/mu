@@ -38,13 +38,16 @@
 [LibraryClasses]
   AppleDTLib
   ArmHvcLib
+  AuroraKblHwLib
   BaseLib
   BaseMemoryLib
   CacheMaintenanceLib
   CpuLib
   DebugLib
+  DebugPrintErrorLevelLib
   DevicePathLib
   DxeServicesTableLib
+  HobLib
   IoLib
   MemoryAllocationLib
   PcdLib
@@ -84,5 +87,6 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosCpuIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemModelNumber
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku
+  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
   gPcBdsPkgTokenSpaceGuid.PcdShellFile

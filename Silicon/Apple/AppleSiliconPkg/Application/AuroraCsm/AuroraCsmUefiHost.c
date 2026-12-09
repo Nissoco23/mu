@@ -219,6 +219,7 @@ typedef struct {
   BOOLEAN                            CsmPxeEnable;
   BOOLEAN                            CsmAudioEnable;
   BOOLEAN                            CsmUsbEnable;
+  BOOLEAN                            ExternalUsbBoot;
 
   // Live presentation & serial telemetry
   UINT64                             TimerFreq;
@@ -1133,9 +1134,11 @@ DiscoverAndOpenIso (
   IN     UINT8              BootDeviceOrder
   )
 {
-  // If user explicitly picked "USB-Drive" or USB-First boot order, check removable USB first!
-  if ((PreferredName != NULL && AsciiStrCmp (PreferredName, "USB-Drive") == 0) ||
-      BootDeviceOrder == AURORA_CSM_BOOT_USB_FIRST) {
+  // If user explicitly picked "USB-Drive" or USB-First boot order, check removable USB first
+  // (only when AuroraBios ExternalUsbBoot is enabled).
+  if (H->ExternalUsbBoot &&
+      ((PreferredName != NULL && AsciiStrCmp (PreferredName, "USB-Drive") == 0) ||
+       BootDeviceOrder == AURORA_CSM_BOOT_USB_FIRST)) {
     if (TryOpenRemovableUsbHdd (H)) {
       return TRUE;
     }
@@ -1158,13 +1161,13 @@ DiscoverAndOpenIso (
     }
   }
   // 2. Raw BlockIo optical / hybrid ISO9660 USB flash drives (e.g. dd'd Linux/Win/BSD ISO!)
-  if (TryOpenRawBlockIoIso (&H->Iso)) return TRUE;
+  if (H->ExternalUsbBoot && TryOpenRawBlockIoIso (&H->Iso)) return TRUE;
   // 3. UEFI SimpleFileSystem (USB FAT32 / ESP .iso images)
   if (TryOpenUefiFileIso (&H->Iso, PreferredName)) return TRUE;
   // 4. Streaming NTFS (internal NVMe Windows partition .iso images)
   if (TryOpenNtfsIso (&H->Iso, PreferredName)) return TRUE;
   // 5. Generic bootable removable USB flash drive (MBR 0x55AA or GPT/ESP whole-disk!)
-  if (TryOpenRemovableUsbHdd (H)) return TRUE;
+  if (H->ExternalUsbBoot && TryOpenRemovableUsbHdd (H)) return TRUE;
   return FALSE;
 }
 
@@ -2036,7 +2039,8 @@ STATIC VOID LoadCsmSettings (
   OUT BOOLEAN        *NicEnable,
   OUT BOOLEAN        *PxeEnable,
   OUT BOOLEAN        *AudioEnable,
-  OUT BOOLEAN        *UsbEnable
+  OUT BOOLEAN        *UsbEnable,
+  OUT BOOLEAN        *ExternalUsbBoot
   )
 {
   AURORA_BIOS_CONFIG  Cfg;
@@ -2055,6 +2059,7 @@ STATIC VOID LoadCsmSettings (
   *PxeEnable       = TRUE;
   *AudioEnable     = TRUE;
   *UsbEnable       = TRUE;
+  *ExternalUsbBoot = TRUE;
 
   // Prefer persistent ESP \EFI\Aurora\bios.cfg first (survives reboot), then NVRAM
   if (LoadCsmConfigFromEsp (&Cfg)) {
@@ -2085,8 +2090,9 @@ STATIC VOID LoadCsmSettings (
     }
     *NicEnable   = (Cfg.CsmNicEnable != 0u);
     *PxeEnable   = (Cfg.CsmPxeEnable != 0u);
-    *AudioEnable = (Cfg.CsmAudioEnable != 0u);
-    *UsbEnable   = (Cfg.CsmUsbEnable != 0u);
+    *AudioEnable     = (Cfg.CsmAudioEnable != 0u);
+    *UsbEnable       = (Cfg.CsmUsbEnable != 0u);
+    *ExternalUsbBoot = (Cfg.ExternalUsbBoot != 0u);
   }
 }
 
@@ -2241,7 +2247,7 @@ AuroraCsmEntryPoint (
 
   LoadCsmSettings (&BootMode, &WantTso, &WantHwMmu, &ReqVcpus, &ReqRamMiB, IsoName,
                    &H->CsmBootDeviceOrder, &H->CsmNicEnable, &H->CsmPxeEnable,
-                   &H->CsmAudioEnable, &H->CsmUsbEnable);
+                   &H->CsmAudioEnable, &H->CsmUsbEnable, &H->ExternalUsbBoot);
   if (H->CsmNicEnable) {
     UefiInitHostSnp (H);
   }

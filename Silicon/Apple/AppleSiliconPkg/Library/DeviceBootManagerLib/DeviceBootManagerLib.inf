@@ -35,7 +35,9 @@
 [LibraryClasses]
   AppleDTLib
   ArmHvcLib
+  AuroraKblHwLib
   DebugLib
+  DebugPrintErrorLevelLib
   DxeServicesTableLib
   HobLib
   IoLib
@@ -97,7 +99,9 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios
+  gAppleSiliconPkgTokenSpaceGuid.PcdDeviceAcpiTableStorageFile
   gAppleSiliconPkgTokenSpaceGuid.PcdSocAcpiTableStorageFile
+  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile
 
 [Depex]
   TRUE

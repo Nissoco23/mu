@@ -21,9 +21,12 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/CpuLib.h>
 #include <Library/DebugLib.h>
+#include <Library/DebugPrintErrorLevelLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/DxeServicesTableLib.h>
+#include <Library/HobLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <IndustryStandard/AuraJ813GpuPool.h>
 #include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
 #include <Library/TimerLib.h>
@@ -88,6 +91,9 @@ typedef struct {
   UINTN                              BootOptionCount;
   AURORA_HOST_BOOT_TARGET            BootTargets[AURORA_BIOS_MAX_BOOT_ENTRIES];
   UINT32                             BootTargetCount;
+  UINT16                             HiddenAppOptions[AURORA_BIOS_MAX_BOOT_ENTRIES];
+  UINT32                             HiddenAppOptionCount;
+  BOOLEAN                            ConfigPersistedFound;
 
   AURORA_MTP_CONTEXT                 Mtp;
   AURORA_KBL_CONTEXT                 Kbl;
@@ -292,11 +298,13 @@ LoadBiosConfig (
 
   AuroraBiosConfigSetDefaults (&Host->State.Config);
 
+  Host->ConfigPersistedFound = FALSE;
   Status = LoadConfigFromEsp (&Loaded, &EspWritable);
   Host->State.Info.EspWritable = EspWritable;
   if (!EFI_ERROR (Status)) {
     CopyMem (&Host->State.Config, &Loaded, sizeof (Loaded));
     Host->State.Info.EspConfigFound = TRUE;
+    Host->ConfigPersistedFound      = TRUE;
   } else {
     Status = gRT->GetVariable (
                     AURORA_BIOS_CONFIG_VAR_NAME,
@@ -307,9 +315,11 @@ LoadBiosConfig (
                     );
     if (!EFI_ERROR (Status) && VarSize == sizeof (Loaded) && AuroraBiosConfigValidate (&Loaded)) {
       CopyMem (&Host->State.Config, &Loaded, sizeof (Loaded));
+      Host->ConfigPersistedFound = TRUE;
     }
   }
 
+  SetDebugPrintErrorLevel (AuroraBiosDebugLevelToMask (Host->State.Config.SerialDebugLevel));
   CopyMem (&Host->State.SavedConfig, &Host->State.Config, sizeof (AURORA_BIOS_CONFIG));
 }
 
@@ -319,7 +329,7 @@ CommitBootOrderVariable (
   IN AURORA_BIOS_HOST  *Host
   )
 {
-  UINT16  Order[AURORA_BIOS_MAX_BOOT_ENTRIES];
+  UINT16  Order[AURORA_BIOS_MAX_BOOT_ENTRIES * 2];
   UINTN   Count      = Host->State.BootEntryCount;
   UINTN   NvramCount = 0;
   UINTN   I;
@@ -335,6 +345,10 @@ CommitBootOrderVariable (
       Order[NvramCount++] = Host->State.BootEntries[I].OptionNumber;
     }
   }
+  // Preserve filtered hidden/application boot entries (e.g., AuroraBios) at tail of BootOrder.
+  for (I = 0; I < Host->HiddenAppOptionCount && NvramCount < ARRAY_SIZE (Order); I++) {
+    Order[NvramCount++] = Host->HiddenAppOptions[I];
+  }
   if (NvramCount > 0) {
     gRT->SetVariable (
            EFI_BOOT_ORDER_VARIABLE_NAME,
@@ -349,11 +363,48 @@ CommitBootOrderVariable (
 
 STATIC
 VOID
+ReconnectGraphicsConsoleScale (
+  IN OUT AURORA_BIOS_HOST  *Host
+  )
+{
+  EFI_HANDLE  *GopHandles = NULL;
+  UINTN       GopCount    = 0;
+  UINTN       Idx;
+
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiGraphicsOutputProtocolGuid, NULL, &GopCount, &GopHandles)) ||
+      GopHandles == NULL)
+  {
+    return;
+  }
+
+  for (Idx = 0; Idx < GopCount; Idx++) {
+    (VOID)gBS->DisconnectController (GopHandles[Idx], NULL, NULL);
+    (VOID)gBS->ConnectController (GopHandles[Idx], NULL, NULL, TRUE);
+  }
+
+  FreePool (GopHandles);
+  if (gST->ConOut != NULL) {
+    gST->ConOut->EnableCursor (gST->ConOut, FALSE);
+  }
+  Host->State.FullRedrawNeeded = TRUE;
+}
+
+STATIC
+VOID
+ScanUsbHidOnDemand (
+  IN OUT AURORA_BIOS_HOST  *Host
+  );
+
+STATIC
+VOID
 SaveBiosConfig (
   IN OUT AURORA_BIOS_HOST  *Host
   )
 {
   EFI_STATUS  EspSt;
+  UINT8       PrevScale      = Host->State.SavedConfig.ConsoleScaleMode;
+  UINT8       PrevUsbAuto    = Host->State.SavedConfig.UsbHidAutoConnect;
+  UINT16      UefiTimeoutSec;
 
   if (Host->State.BootOrderDirty) {
     AuroraBiosSyncPreferredArmBoot (&Host->State);
@@ -369,19 +420,41 @@ SaveBiosConfig (
          &Host->State.Config
          );
 
+  // Sync UEFI Timeout variable with FastBoot / BootTimeoutSec
+  UefiTimeoutSec = (Host->State.Config.FastBoot != 0u) ? 0u : (UINT16)Host->State.Config.BootTimeoutSec;
+  (VOID)gRT->SetVariable (
+               EFI_TIME_OUT_VARIABLE_NAME,
+               &gEfiGlobalVariableGuid,
+               EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS | EFI_VARIABLE_NON_VOLATILE,
+               sizeof (UefiTimeoutSec),
+               &UefiTimeoutSec
+               );
+
+  // Apply SerialDebugLevel live across all DXE modules
+  SetDebugPrintErrorLevel (AuroraBiosDebugLevelToMask (Host->State.Config.SerialDebugLevel));
+
   EspSt = SaveConfigToEsp (&Host->State.Config);
   Host->State.Info.EspWritable = !EFI_ERROR (EspSt);
   if (!EFI_ERROR (EspSt)) {
     Host->State.Info.EspConfigFound = TRUE;
   }
+  Host->ConfigPersistedFound = TRUE;
   DEBUG ((
     DEBUG_ERROR,
-    "[AURORA SETUP] Saved config v%u: Virt=%u ArmOrder=%u ArmPath=%a CsmOrder=%u EspSt=%r\r\n",
+    "[AURORA SETUP] Saved config v%u: Virt=%u ArmOrder=%u ArmPath=%a CsmOrder=%u Scale=%u Dbg=%u Pool=%u Scanout=%u Perf=%u Fast=%u Splash=%u UsbBoot=%u EspSt=%r\r\n",
     Host->State.Config.Version,
     Host->State.Config.VirtualizationEnable,
     Host->State.Config.ArmBootDeviceOrder,
     Host->State.Config.ArmPreferredBootPath[0] != '\0' ? Host->State.Config.ArmPreferredBootPath : "<auto>",
     Host->State.Config.CsmBootDeviceOrder,
+    Host->State.Config.ConsoleScaleMode,
+    Host->State.Config.SerialDebugLevel,
+    Host->State.Config.GpuLocalPoolEnable,
+    Host->State.Config.DirectScanout,
+    Host->State.Config.PerformanceProfile,
+    Host->State.Config.FastBoot,
+    Host->State.Config.BootSplashLogo,
+    Host->State.Config.ExternalUsbBoot,
     EspSt
     ));
   CommitBootOrderVariable (Host);
@@ -393,6 +466,12 @@ SaveBiosConfig (
     {
       (VOID)EspNvram->Flush (EspNvram, NULL);
     }
+  }
+  if (Host->State.Config.ConsoleScaleMode != PrevScale) {
+    ReconnectGraphicsConsoleScale (Host);
+  }
+  if (Host->State.Config.UsbHidAutoConnect != 0u && PrevUsbAuto == 0u) {
+    ScanUsbHidOnDemand (Host);
   }
   CopyMem (&Host->State.SavedConfig, &Host->State.Config, sizeof (AURORA_BIOS_CONFIG));
 }
@@ -431,6 +510,10 @@ DiscoverInputProtocols (
     if (Host->SimplePtrs != NULL) {
       for (I = 0; I < Count; I++) {
         EFI_SIMPLE_POINTER_PROTOCOL  *Ptr = NULL;
+        // Skip ConSplitter's virtual aggregate handle so physical pointers are not double-polled.
+        if (Handles[I] == gST->ConsoleInHandle) {
+          continue;
+        }
         if (!EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimplePointerProtocolGuid, (VOID **)&Ptr)) && Ptr != NULL) {
           Ptr->Reset (Ptr, FALSE);
           Host->SimplePtrs[Host->SimplePtrCount++] = Ptr;
@@ -1219,11 +1302,40 @@ PopulateTelemetryAndBootOptions (
     AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 120Hz");
     ProbeJ804GpuPool (&Host->State.Info.GpuPoolActive, &Host->State.Info.GpuPoolMiB);
   } else if (SocId == 0x8142u) {
+    STATIC CONST EFI_GUID  J813PoolGuid = AURA_J813_GPU_POOL_HOB_GUID;
+    VOID                   *PoolHob;
+    dt_node_t              *ChosenNode;
+    CONST UINT8            *UnifiedProp = NULL;
+    UINTN                  UnifiedLen   = 0;
+
     AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G17G C0 (M5)");
     AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Apple ANS2");
     AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 60Hz");
-    Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
-    Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
+
+    PoolHob = GetFirstGuidHob (&J813PoolGuid);
+    if ((PoolHob != NULL) && (GET_GUID_HOB_DATA_SIZE (PoolHob) == sizeof (AURA_J813_GPU_POOL))) {
+      AURA_J813_GPU_POOL  Pool;
+      CopyMem (&Pool, GET_GUID_HOB_DATA (PoolHob), sizeof (Pool));
+      if ((Pool.Signature == AURA_J813_GPU_POOL_SIGNATURE) && (Pool.Size > 0ULL)) {
+        Host->State.Info.GpuPoolActive = TRUE;
+        Host->State.Info.GpuPoolMiB    = (UINT32)(Pool.Size / (1024ULL * 1024ULL));
+      }
+    }
+    if (!Host->State.Info.GpuPoolActive) {
+      // Unified J813 display supports dynamic 1 GiB pool reservation at OS boot via AuroraBios.
+      ChosenNode = dt_get ("/chosen");
+      if (ChosenNode != NULL) {
+        UnifiedProp = dt_node_prop (ChosenNode, "aura,windows-unified-display-v1", &UnifiedLen);
+      }
+      if ((UnifiedProp != NULL) && (UnifiedLen == 4u) &&
+          (UnifiedProp[0] == 1u) && (UnifiedProp[1] == 0u) && (UnifiedProp[2] == 0u) && (UnifiedProp[3] == 0u))
+      {
+        Host->State.Info.GpuPoolMiB = (UINT32)(AURA_J813_GPU_POOL_SIZE / (1024ULL * 1024ULL));
+      } else {
+        Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
+        Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? (UINT32)(AURA_J813_GPU_POOL_SIZE / (1024ULL * 1024ULL)) : 0u;
+      }
+    }
   } else if (SocId == 0x6031u) {
     AsciiStrCpyS (Host->State.Info.GpuName, sizeof (Host->State.Info.GpuName), "Apple G15C (M3 Max)");
     AsciiStrCpyS (Host->State.Info.StorageName, sizeof (Host->State.Info.StorageName), "Apple ANS2");
@@ -1386,7 +1498,35 @@ PopulateTelemetryAndBootOptions (
   EfiBootManagerRefreshAllBootOption ();
   Host->BootOptions = EfiBootManagerGetLoadOptions (&Host->BootOptionCount, LoadOptionTypeBoot);
   Host->State.BootEntryCount = 0;
+  Host->HiddenAppOptionCount = 0;
   for (I = 0; I < Host->BootOptionCount && Host->State.BootEntryCount < AURORA_BIOS_MAX_BOOT_ENTRIES; I++) {
+    BOOLEAN                   IsHiddenOrApp = FALSE;
+    EFI_DEVICE_PATH_PROTOCOL  *DpWalk       = Host->BootOptions[I].FilePath;
+    CONST EFI_GUID            *MenuGuid     = (CONST EFI_GUID *)PcdGetPtr (PcdBootManagerMenuFile);
+
+    if (((Host->BootOptions[I].Attributes & LOAD_OPTION_CATEGORY) == LOAD_OPTION_CATEGORY_APP) ||
+        ((Host->BootOptions[I].Attributes & LOAD_OPTION_HIDDEN) != 0))
+    {
+      IsHiddenOrApp = TRUE;
+    } else if ((DpWalk != NULL) && (MenuGuid != NULL)) {
+      while (!IsDevicePathEnd (DpWalk)) {
+        EFI_GUID  *NodeGuid = EfiGetNameGuidFromFwVolDevicePathNode ((MEDIA_FW_VOL_FILEPATH_DEVICE_PATH *)DpWalk);
+        if ((NodeGuid != NULL) && CompareGuid (NodeGuid, MenuGuid)) {
+          IsHiddenOrApp = TRUE;
+          break;
+        }
+        DpWalk = NextDevicePathNode (DpWalk);
+      }
+    }
+
+    if (IsHiddenOrApp) {
+      if (Host->HiddenAppOptionCount < AURORA_BIOS_MAX_BOOT_ENTRIES) {
+        Host->HiddenAppOptions[Host->HiddenAppOptionCount++] = (UINT16)Host->BootOptions[I].OptionNumber;
+      }
+      continue;
+    }
+
+    {
     UINT32                   Slot = Host->BootTargetCount++;
     AURORA_BOOT_ENTRY        *Dst = &Host->State.BootEntries[Host->State.BootEntryCount];
     AURORA_HOST_BOOT_TARGET  *Tgt = &Host->BootTargets[Slot];
@@ -1427,6 +1567,15 @@ PopulateTelemetryAndBootOptions (
     }
 
     Host->State.BootEntryCount++;
+    }
+  }
+
+  // On fresh unconfigured boots, align GpuLocalPoolEnable default with actual hardware
+  // state so telemetry and dropdown never contradict each other.
+  if (!Host->ConfigPersistedFound) {
+    Host->State.Config.GpuLocalPoolEnable = Host->State.Info.GpuPoolActive ? 1u : 0u;
+    AuroraBiosConfigFinalize (&Host->State.Config);
+    CopyMem (&Host->State.SavedConfig, &Host->State.Config, sizeof (AURORA_BIOS_CONFIG));
   }
 
   DiscoverArm64SimpleFsAndPxeBootEntries (Host);
@@ -1953,7 +2102,11 @@ AuroraBiosEntryPoint (
   ConnectStoragePartitions ();
   LoadBiosConfig (Host);
   PopulateTelemetryAndBootOptions (Host);
-  DiscoverInputProtocols (Host);
+  if (Host->State.Config.UsbHidAutoConnect != 0u) {
+    ScanUsbHidOnDemand (Host);
+  } else {
+    DiscoverInputProtocols (Host);
+  }
 
   // Light up built-in MacBook Air keyboard LEDs via SoC FPWM0 immediately!
   Host->State.Info.KblActive = AuroraKblHwInit (
@@ -2103,7 +2256,9 @@ AuroraBiosEntryPoint (
           BOOLEAN                  Attempted = FALSE;
           EFI_STATUS               BootSt    = EFI_NOT_FOUND;
 
-          if (Tgt != NULL && Tgt->InUse) {
+          if (Ent->MediaKind == AURORA_MEDIA_USB && Host->State.Config.ExternalUsbBoot == 0u) {
+            AuroraBiosSetStatus (&Host->State, "External USB Boot is disabled in Settings", 0x00EF4444u);
+          } else if (Tgt != NULL && Tgt->InUse) {
             SaveBiosConfig (Host);
             AuroraMtpHwYieldToConIn (&Host->Mtp);
             ClearGopScreen (Host->Gop);
