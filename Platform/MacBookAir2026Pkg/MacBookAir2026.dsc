@@ -49,3 +49,7 @@
 [PcdsFixedAtBuild.common]
   # Deliberately after the !includes so machine console scaling wins over family defaults.
   gAppleSiliconPkgTokenSpaceGuid.PcdConsoleScaleDivisor|2
+  # Internal Storage boots only \EFI\Microsoft\Boot\bootmgfw.efi, as on every other Mac here.
+  # Without it the option expanded to the removable-media loader of the Aurora ESP and booted
+  # its Fedora GRUB under the Windows resident (J813 route B, 2026-12-09).
+  gAppleSiliconPkgTokenSpaceGuid.PcdForceWindowsBootManager|TRUE
