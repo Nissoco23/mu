@@ -50,6 +50,9 @@ jobs:
         # two seconds rather than after a firmware build.
         run: python3 Tools/dtwindows.py check
 
+      - name: J813 exception base invariant
+        run: python3 Tools/check-j813-exception-base.py
+
       - name: Run Python and C unit test suite
         working-directory: Tests
         run: |

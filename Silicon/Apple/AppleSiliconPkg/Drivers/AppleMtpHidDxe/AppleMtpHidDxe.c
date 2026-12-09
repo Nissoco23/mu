@@ -31,10 +31,14 @@
 #include <Library/UefiDriverEntryPoint.h>
 #include <Library/UefiLib.h>
 #include <Protocol/AppleMtpConsoleControl.h>
+#include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
+#include <Protocol/SimpleFileSystem.h>
+#include <Protocol/SimplePointer.h>
 #include <Protocol/SimpleTextIn.h>
 #include <Protocol/SimpleTextInEx.h>
 
+#include "../../Application/AuroraBios/AuroraNtfsReader.h"
 #include "AppleMtpConInCore.h"
 
 STATIC_ASSERT (
@@ -68,6 +72,8 @@ typedef struct {
   EFI_HANDLE                           Handle;
   EFI_SIMPLE_TEXT_INPUT_PROTOCOL       TextIn;
   EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL    TextInEx;
+  EFI_SIMPLE_POINTER_PROTOCOL          SimplePointer;
+  EFI_SIMPLE_POINTER_MODE              SimplePointerMode;
   APPLE_MTP_CONSOLE_CONTROL_PROTOCOL   Control;
   APPLE_MTP_CONSOLE_DEVICE_PATH        DevicePath;
 
@@ -75,10 +81,12 @@ typedef struct {
   UINT64                               CfgBase;
   UINT64                               DataBase;
   UINT64                               StagingVa;
+  UINT64                               StagingDva;
   UINT32                               StagingSize;
 
   BOOLEAN                              Suspended;
   BOOLEAN                              ExitedBootServices;
+  BOOLEAN                              MtBootstrapAttempted;
 
   EFI_EVENT                            PollTimer;
   EFI_EVENT                            KeyNotifyEvent;
@@ -284,26 +292,30 @@ MtpPollHardwareLocked (
 
 STATIC
 BOOLEAN
-MtpSendEnableInterface (
+MtpSendCommCmdAndWaitAck (
   IN OUT APPLE_MTP_CONIN_DEV  *Dev,
-  IN     UINT8                TargetIface
+  IN     CONST UINT8          *Cmd,
+  IN     UINTN                CmdLen,
+  IN     UINT32               TimeoutMs
   )
 {
-  UINT8   Cmd[2];
   UINT8   PktBuf[64];
   UINTN   PktLen = 0u;
-  UINT8   Seq    = Dev->Core.TxSeq[APPLE_MTP_IFACE_COMM]++;
+  UINT8   Seq;
   UINT32  StartMs;
 
-  Cmd[0] = APPLE_MTP_CMD_ENABLE;
-  Cmd[1] = TargetIface;
+  if ((Dev == NULL) || (Cmd == NULL) || (CmdLen == 0u)) {
+    return FALSE;
+  }
+
+  Seq = Dev->Core.TxSeq[APPLE_MTP_IFACE_COMM]++;
   if (!AppleMtpBuildCommandPacket (
          Seq,
          APPLE_MTP_IFACE_COMM,
          2u,
          0u,
          Cmd,
-         sizeof (Cmd),
+         CmdLen,
          PktBuf,
          sizeof (PktBuf),
          &PktLen
@@ -315,7 +327,7 @@ MtpSendEnableInterface (
   Dev->Core.AckWaiting       = TRUE;
   Dev->Core.AckExpectedIface = APPLE_MTP_IFACE_COMM;
   Dev->Core.AckExpectedSeq   = Seq;
-  Dev->Core.AckExpectedCmd   = APPLE_MTP_CMD_ENABLE;
+  Dev->Core.AckExpectedCmd   = Cmd[0];
   Dev->Core.AckReceived      = FALSE;
   Dev->Core.AckReturnCode    = 0xFFFFFFFFu;
 
@@ -325,7 +337,7 @@ MtpSendEnableInterface (
   }
 
   StartMs = MtpNowMs ();
-  while ((MtpNowMs () - StartMs) < 800u) {
+  while ((MtpNowMs () - StartMs) < TimeoutMs) {
     MtpDrainRxLocked (Dev, MtpNowMs ());
     if (Dev->Core.AckReceived) {
       Dev->Core.AckWaiting = FALSE;
@@ -337,6 +349,66 @@ MtpSendEnableInterface (
 
   Dev->Core.AckWaiting = FALSE;
   return FALSE;
+}
+
+STATIC
+BOOLEAN
+MtpSendEnableInterface (
+  IN OUT APPLE_MTP_CONIN_DEV  *Dev,
+  IN     UINT8                TargetIface
+  )
+{
+  UINT8  Cmd[2];
+
+  Cmd[0] = APPLE_MTP_CMD_ENABLE;
+  Cmd[1] = TargetIface;
+  return MtpSendCommCmdAndWaitAck (Dev, Cmd, sizeof (Cmd), 800u);
+}
+
+STATIC
+BOOLEAN
+MtpSendFirmwareCmd (
+  IN OUT APPLE_MTP_CONIN_DEV  *Dev,
+  IN     UINT8                TargetIface,
+  IN     UINT64               Dva,
+  IN     UINT32               Size
+  )
+{
+  UINT8  Cmd[16];
+
+  Cmd[0] = APPLE_MTP_CMD_SEND_FW;
+  Cmd[1] = 2u;
+  Cmd[2] = 0u;
+  Cmd[3] = TargetIface;
+  CopyMem (Cmd + 4u, &Dva, sizeof (Dva));
+  CopyMem (Cmd + 12u, &Size, sizeof (Size));
+  return MtpSendCommCmdAndWaitAck (Dev, Cmd, sizeof (Cmd), 1200u);
+}
+
+STATIC
+BOOLEAN
+MtpSendResetInterface (
+  IN OUT APPLE_MTP_CONIN_DEV  *Dev,
+  IN     UINT8                TargetIface,
+  IN     UINT8                State,
+  IN     UINT8                Method,
+  IN     UINT8                Phase
+  )
+{
+  UINT8   Cmd[9];
+  UINT32  Zero = 0u;
+
+  Cmd[0] = APPLE_MTP_CMD_RESET;
+  Cmd[1] = Method;
+  Cmd[2] = TargetIface;
+  Cmd[3] = State;
+  if (Method == APPLE_MTP_POWER_DIRECT) {
+    return MtpSendCommCmdAndWaitAck (Dev, Cmd, 4u, 800u);
+  }
+
+  Cmd[4] = Phase;
+  CopyMem (Cmd + 5u, &Zero, sizeof (Zero));
+  return MtpSendCommCmdAndWaitAck (Dev, Cmd, 9u, 800u);
 }
 
 STATIC
@@ -444,6 +516,26 @@ MtpWaitForKeyExNotify (
 STATIC
 VOID
 EFIAPI
+MtpWaitForPointerNotify (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  APPLE_MTP_CONIN_DEV  *Dev = (APPLE_MTP_CONIN_DEV *)Context;
+
+  if ((Dev == NULL) || Dev->Suspended || Dev->ExitedBootServices || !Dev->Core.MultiTouch.Ready) {
+    return;
+  }
+
+  MtpPollHardwareLocked (Dev);
+  if (AppleMtpCoreHasPointerState (&Dev->Core)) {
+    gBS->SignalEvent (Event);
+  }
+}
+
+STATIC
+VOID
+EFIAPI
 MtpDispatchKeyNotifies (
   IN EFI_EVENT  Event,
   IN VOID       *Context
@@ -508,7 +600,8 @@ MtpOnExitBootServices (
     gBS->SetTimer (Dev->PollTimer, TimerCancel, 0);
   }
 
-  Dev->ExitedBootServices = TRUE;
+  Dev->ExitedBootServices    = TRUE;
+  Dev->Core.Ptr.StateChanged = FALSE;
 
   //
   // If AuroraBios/AuroraCsm currently owns DockChannel (Suspended == TRUE),
@@ -721,6 +814,65 @@ MtpTextInExUnregisterKeyNotify (
 }
 
 //
+// EFI_SIMPLE_POINTER_PROTOCOL
+//
+STATIC
+EFI_STATUS
+EFIAPI
+MtpSimplePointerReset (
+  IN EFI_SIMPLE_POINTER_PROTOCOL  *This,
+  IN BOOLEAN                      ExtendedVerification
+  )
+{
+  APPLE_MTP_CONIN_DEV  *Dev = BASE_CR (This, APPLE_MTP_CONIN_DEV, SimplePointer);
+  EFI_TPL              OldTpl;
+
+  OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+  if (!Dev->Suspended && !Dev->ExitedBootServices) {
+    MtpDrainRxLocked (Dev, MtpNowMs ());
+  }
+
+  AppleMtpCoreResetPointer (&Dev->Core, ExtendedVerification);
+  gBS->RestoreTPL (OldTpl);
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+MtpSimplePointerGetState (
+  IN  EFI_SIMPLE_POINTER_PROTOCOL  *This,
+  OUT EFI_SIMPLE_POINTER_STATE     *State
+  )
+{
+  APPLE_MTP_CONIN_DEV  *Dev = BASE_CR (This, APPLE_MTP_CONIN_DEV, SimplePointer);
+  EFI_TPL              OldTpl;
+  BOOLEAN              Ok;
+
+  if (State == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+  if (Dev->Suspended || Dev->ExitedBootServices || !Dev->Core.MultiTouch.Ready) {
+    gBS->RestoreTPL (OldTpl);
+    return EFI_NOT_READY;
+  }
+
+  MtpPollHardwareLocked (Dev);
+  Ok = AppleMtpCorePopPointerState (
+         &Dev->Core,
+         &State->RelativeMovementX,
+         &State->RelativeMovementY,
+         &State->RelativeMovementZ,
+         &State->LeftButton,
+         &State->RightButton
+         );
+  gBS->RestoreTPL (OldTpl);
+  return Ok ? EFI_SUCCESS : EFI_NOT_READY;
+}
+
+//
 // APPLE_MTP_CONSOLE_CONTROL_PROTOCOL
 //
 STATIC
@@ -796,6 +948,7 @@ MtpControlResume (
 
     AppleMtpStreamConsume (&Dev->Core.Stream);
     AppleMtpCoreResetQueue (&Dev->Core, TRUE);
+    AppleMtpCoreResetPointer (&Dev->Core, TRUE);
 
     {
       UINT32  Mask = MmioRead32 ((UINTN)(Dev->IrqBase + APPLE_MTP_DC_IRQ_MASK));
@@ -841,6 +994,390 @@ MtpControlIsActive (
   APPLE_MTP_CONIN_DEV  *Dev = BASE_CR (This, APPLE_MTP_CONIN_DEV, Control);
 
   return (!Dev->Suspended && !Dev->ExitedBootServices);
+}
+
+typedef struct {
+  EFI_BLOCK_IO_PROTOCOL  *BlkIo;
+  UINT32                 BlockSize;
+  UINT8                  *BounceBuf;
+  UINTN                  BounceCap;
+} MTP_DXE_BLKIO_CTX;
+
+STATIC
+BOOLEAN
+MtpDxeBlkIoReadBytes (
+  VOID    *Context,
+  UINT64  ByteOffset,
+  UINTN   Length,
+  VOID    *OutBuffer
+  )
+{
+  MTP_DXE_BLKIO_CTX  *C   = (MTP_DXE_BLKIO_CTX *)Context;
+  UINT32             Bs;
+  UINTN              MaxChunkBlocks;
+  UINT8              *Dst = (UINT8 *)OutBuffer;
+  UINTN              Done = 0u;
+
+  if ((C == NULL) || (C->BlkIo == NULL) || (C->BlockSize == 0u) || (Length == 0u)) {
+    return FALSE;
+  }
+
+  Bs             = C->BlockSize;
+  MaxChunkBlocks = (65536u / Bs);
+  if (MaxChunkBlocks == 0u) {
+    MaxChunkBlocks = 1u;
+  }
+
+  while (Done < Length) {
+    UINT64      CurOff     = ByteOffset + (UINT64)Done;
+    UINT64      StartLba   = CurOff / Bs;
+    UINTN       InBlockOff = (UINTN)(CurOff % Bs);
+    UINTN       Rem        = Length - Done;
+    UINTN       NeedBlocks = (InBlockOff + Rem + Bs - 1u) / Bs;
+    UINTN       TakeBlocks = (NeedBlocks < MaxChunkBlocks) ? NeedBlocks : MaxChunkBlocks;
+    UINTN       ReadBytes  = TakeBlocks * (UINTN)Bs;
+    UINTN       AvailBytes = ReadBytes - InBlockOff;
+    UINTN       CopyBytes  = (Rem < AvailBytes) ? Rem : AvailBytes;
+    EFI_STATUS  Status;
+
+    if ((StartLba + (UINT64)TakeBlocks - 1ULL) > C->BlkIo->Media->LastBlock) {
+      return FALSE;
+    }
+
+    if (ReadBytes > C->BounceCap) {
+      if (C->BounceBuf != NULL) {
+        FreePool (C->BounceBuf);
+      }
+
+      C->BounceBuf = AllocatePool (ReadBytes);
+      if (C->BounceBuf == NULL) {
+        C->BounceCap = 0u;
+        return FALSE;
+      }
+
+      C->BounceCap = ReadBytes;
+    }
+
+    Status = C->BlkIo->ReadBlocks (C->BlkIo, C->BlkIo->Media->MediaId, StartLba, ReadBytes, C->BounceBuf);
+    if (EFI_ERROR (Status)) {
+      return FALSE;
+    }
+
+    CopyMem (Dst + Done, C->BounceBuf + InBlockOff, CopyBytes);
+    Done += CopyBytes;
+  }
+
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+MtpLoadTrackpadFirmware (
+  OUT UINT8  *OutBuf,
+  IN  UINTN  MaxBytes,
+  OUT UINTN  *OutLen,
+  OUT CHAR8  *SourceOut,
+  IN  UINTN  SourceCap
+  )
+{
+  EFI_HANDLE  *Handles = NULL;
+  UINTN       Count    = 0u;
+  UINTN       I;
+
+  *OutLen = 0u;
+  AsciiStrCpyS (SourceOut, SourceCap, "NONE");
+
+  // 1. Fast path: FAT ESP (\EFI\Aurora\tpmtfw.bin)
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles)) &&
+      (Handles != NULL))
+  {
+    STATIC CONST CHAR16 *CONST  EspPaths[] = {
+      L"\\EFI\\Aurora\\tpmtfw.bin",
+      L"\\EFI\\Aurora\\tpmtfw-j813.bin",
+      L"\\EFI\\Aurora\\tpmtfw-j516c.bin"
+    };
+    for (I = 0u; I < Count; I++) {
+      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs   = NULL;
+      EFI_FILE_PROTOCOL                *Root = NULL;
+      UINTN                            P;
+
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
+          (Fs == NULL) || EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || (Root == NULL))
+      {
+        continue;
+      }
+
+      for (P = 0u; P < ARRAY_SIZE (EspPaths); P++) {
+        EFI_FILE_PROTOCOL  *File  = NULL;
+        UINTN              ReadSz = MaxBytes;
+        if (!EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)EspPaths[P], EFI_FILE_MODE_READ, 0)) && (File != NULL)) {
+          if (!EFI_ERROR (File->Read (File, &ReadSz, OutBuf)) &&
+              (ReadSz >= APPLE_MTP_FW_HDR_SIZE) &&
+              (MtpRdLe32Local (OutBuf) == APPLE_MTP_FW_MAGIC))
+          {
+            *OutLen = ReadSz;
+            AsciiStrCpyS (SourceOut, SourceCap, "ESP");
+            File->Close (File);
+            Root->Close (Root);
+            FreePool (Handles);
+            return TRUE;
+          }
+
+          File->Close (File);
+        }
+      }
+
+      Root->Close (Root);
+    }
+
+    FreePool (Handles);
+  }
+
+  // 2. Fallback: NTFS logical partitions (\Windows\System32\drivers\tpmtfw.bin or HIDF *.bin)
+  Handles = NULL;
+  Count   = 0u;
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles)) &&
+      (Handles != NULL))
+  {
+    MTP_DXE_BLKIO_CTX  RdCtx;
+    ZeroMem (&RdCtx, sizeof (RdCtx));
+
+    for (I = 0u; I < Count; I++) {
+      EFI_BLOCK_IO_PROTOCOL  *BlkIo = NULL;
+      UINT64                 PartBytes;
+      UINTN                  FoundLen = 0u;
+      CHAR8                  MatchedName[64];
+
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiBlockIoProtocolGuid, (VOID **)&BlkIo)) ||
+          (BlkIo == NULL) || (BlkIo->Media == NULL) || !BlkIo->Media->MediaPresent ||
+          !BlkIo->Media->LogicalPartition || (BlkIo->Media->BlockSize == 0u) || (BlkIo->Media->BlockSize > 16384u))
+      {
+        continue;
+      }
+
+      PartBytes       = (BlkIo->Media->LastBlock + 1ULL) * (UINT64)BlkIo->Media->BlockSize;
+      RdCtx.BlkIo     = BlkIo;
+      RdCtx.BlockSize = BlkIo->Media->BlockSize;
+
+      if (AuroraNtfsReadFile (
+            MtpDxeBlkIoReadBytes,
+            &RdCtx,
+            PartBytes,
+            "Windows\\System32\\drivers\\tpmtfw.bin",
+            OutBuf,
+            MaxBytes,
+            &FoundLen
+            ) &&
+          (FoundLen >= APPLE_MTP_FW_HDR_SIZE) &&
+          (MtpRdLe32Local (OutBuf) == APPLE_MTP_FW_MAGIC))
+      {
+        *OutLen = FoundLen;
+        AsciiStrCpyS (SourceOut, SourceCap, "NTFS");
+        if (RdCtx.BounceBuf != NULL) {
+          FreePool (RdCtx.BounceBuf);
+        }
+
+        FreePool (Handles);
+        return TRUE;
+      }
+
+      if (AuroraNtfsFindMagicBinInDir (
+            MtpDxeBlkIoReadBytes,
+            &RdCtx,
+            PartBytes,
+            "Windows\\System32\\drivers",
+            APPLE_MTP_FW_MAGIC,
+            OutBuf,
+            MaxBytes,
+            &FoundLen,
+            MatchedName,
+            sizeof (MatchedName)
+            ))
+      {
+        *OutLen = FoundLen;
+        AsciiStrCpyS (SourceOut, SourceCap, "NTFS");
+        if (RdCtx.BounceBuf != NULL) {
+          FreePool (RdCtx.BounceBuf);
+        }
+
+        FreePool (Handles);
+        return TRUE;
+      }
+    }
+
+    if (RdCtx.BounceBuf != NULL) {
+      FreePool (RdCtx.BounceBuf);
+    }
+
+    FreePool (Handles);
+  }
+
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+MtpBoardRequiresSmcGpioReset (
+  VOID
+  )
+{
+  dt_node_t    *Root;
+  CONST CHAR8  *Target;
+  UINTN        Len = 0u;
+
+  Root = dt_get ("/");
+  if (Root == NULL) {
+    return FALSE;
+  }
+
+  Target = (CONST CHAR8 *)dt_node_prop (Root, "target-type", &Len);
+  if ((Target != NULL) && (Len >= 4u) && (AsciiStrnCmp (Target, "J815", 4u) == 0)) {
+    // J815 macOS 27.x trackpad FW requires SMC GPIO 28 (gP1c) AFE reset around FW load.
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+MtpControlBootstrapTrackpad (
+  IN APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *This
+  )
+{
+  APPLE_MTP_CONIN_DEV  *Dev = BASE_CR (This, APPLE_MTP_CONIN_DEV, Control);
+  EFI_TPL              CurTpl;
+  EFI_TPL              OldTpl;
+  UINT8                *FwContainer;
+  UINTN                FwLen      = 0u;
+  UINTN                PayloadLen = 0u;
+  UINTN                SafeCap;
+  CHAR8                FwSource[16];
+  BOOLEAN              Ok;
+  UINT32               StartMs;
+
+  if (Dev == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  if (Dev->Core.MultiTouch.Ready) {
+    return EFI_SUCCESS;
+  }
+
+  if (Dev->Suspended || Dev->ExitedBootServices ||
+      !Dev->Core.MultiTouch.Present || Dev->MtBootstrapAttempted)
+  {
+    return EFI_NOT_READY;
+  }
+
+  // Must run at <= TPL_CALLBACK because SimpleFileSystem / BlockIo calls are forbidden at TPL_NOTIFY.
+  CurTpl = gBS->RaiseTPL (TPL_HIGH_LEVEL);
+  gBS->RestoreTPL (CurTpl);
+  if (CurTpl > TPL_CALLBACK) {
+    return EFI_UNSUPPORTED;
+  }
+
+  // Skip platforms requiring SMC GPIO AFE reset until UEFI drives SMC GPIO.
+  if (Dev->Core.MultiTouch.HasGpio || MtpBoardRequiresSmcGpioReset ()) {
+    Dev->MtBootstrapAttempted = TRUE;
+    DEBUG ((DEBUG_INFO, "MTPHID: skipping DXE trackpad FW bootstrap (board requires SMC GPIO AFE reset)\n"));
+    return EFI_UNSUPPORTED;
+  }
+
+  if ((Dev->StagingVa == 0ULL) || (Dev->StagingDva == 0ULL) ||
+      (Dev->StagingSize < (APPLE_MTP_HANDOFF_OFFSET + sizeof (APPLE_MTP_PREBOOT_HANDOFF_RECORD))))
+  {
+    return EFI_NOT_READY;
+  }
+
+  Dev->MtBootstrapAttempted = TRUE;
+
+  FwContainer = AllocatePool (APPLE_MTP_FW_MAX_CONTAINER);
+  if (FwContainer == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  if (!MtpLoadTrackpadFirmware (FwContainer, APPLE_MTP_FW_MAX_CONTAINER, &FwLen, FwSource, sizeof (FwSource))) {
+    FreePool (FwContainer);
+    return EFI_NOT_FOUND;
+  }
+
+  SafeCap = (Dev->StagingSize < APPLE_MTP_HANDOFF_OFFSET) ? (UINTN)Dev->StagingSize : (UINTN)APPLE_MTP_HANDOFF_OFFSET;
+  if (!AppleMtpCorePrepareFirmware (
+         FwContainer,
+         FwLen,
+         Dev->Core.MultiTouch.Interface,
+         (UINT8 *)(UINTN)Dev->StagingVa,
+         SafeCap,
+         &PayloadLen
+         ))
+  {
+    FreePool (FwContainer);
+    return EFI_COMPROMISED_DATA;
+  }
+
+  FreePool (FwContainer);
+  WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Dev->StagingVa, PayloadLen);
+  MemoryFence ();
+
+  // Execute transactional MultiTouch bring-up at TPL_NOTIFY so PollTimer cannot race DockChannel.
+  OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+  if (Dev->Suspended || Dev->ExitedBootServices) {
+    gBS->RestoreTPL (OldTpl);
+    return EFI_ABORTED;
+  }
+
+  Ok = MtpSendEnableInterface (Dev, Dev->Core.MultiTouch.Interface);
+  if (Ok) {
+    Ok = MtpSendFirmwareCmd (Dev, Dev->Core.MultiTouch.Interface, Dev->StagingDva, (UINT32)PayloadLen);
+  }
+
+  if (Ok) {
+    Ok = MtpSendResetInterface (Dev, Dev->Core.MultiTouch.Interface, 0u, APPLE_MTP_POWER_TRANSACT, APPLE_MTP_PHASE_WILL);
+  }
+
+  if (Ok) {
+    Ok = MtpSendResetInterface (Dev, Dev->Core.MultiTouch.Interface, 0u, APPLE_MTP_POWER_TRANSACT, APPLE_MTP_PHASE_HAS);
+  }
+
+  if (Ok) {
+    Ok = MtpSendResetInterface (Dev, Dev->Core.MultiTouch.Interface, 2u, APPLE_MTP_POWER_TRANSACT, APPLE_MTP_PHASE_WILL);
+  }
+
+  if (Ok) {
+    StartMs = MtpNowMs ();
+    while ((MtpNowMs () - StartMs) < APPLE_MTP_POWER_SETTLE_MS) {
+      MtpDrainRxLocked (Dev, MtpNowMs ());
+      MicroSecondDelay (2000);
+    }
+
+    Ok = MtpSendResetInterface (Dev, Dev->Core.MultiTouch.Interface, 2u, APPLE_MTP_POWER_TRANSACT, APPLE_MTP_PHASE_HAS);
+  }
+
+  if (Ok) {
+    Dev->Core.MultiTouch.Enabled = TRUE;
+    StartMs                      = MtpNowMs ();
+    while (!Dev->Core.MultiTouch.Ready && ((MtpNowMs () - StartMs) < 1500u)) {
+      MtpDrainRxLocked (Dev, MtpNowMs ());
+      MicroSecondDelay (2000);
+    }
+  }
+
+  // Always publish updated 'MTPH' (even on failure) so TxSeq stays synced for Windows AppleMtpHid.sys.
+  (VOID)MtpPublishHandoffLocked (Dev);
+  gBS->RestoreTPL (OldTpl);
+
+  DEBUG ((
+    DEBUG_ERROR,
+    "MTPHID: SimplePointer trackpad bootstrap (%a, %u bytes) iface=%u ready=%u\n",
+    FwSource,
+    (UINT32)PayloadLen,
+    Dev->Core.MultiTouch.Interface,
+    Dev->Core.MultiTouch.Ready ? 1u : 0u
+    ));
+
+  return Dev->Core.MultiTouch.Ready ? EFI_SUCCESS : EFI_DEVICE_ERROR;
 }
 
 STATIC
@@ -1014,18 +1551,15 @@ AppleMtpHidDxeInitialize (
   }
 
   //
-  // Gate 3: Require a valid reserved MTP staging carveout that does not overlap
-  // live DXE SystemMemory in the GCD map, so we never consume the one-shot 0xF0
-  // INIT stream without safely preserving 'MTPH' for Windows.
+  // Gate 3: Require a valid reserved MTP staging carveout covering the full
+  // [StagingVa, StagingVa + StagingSize) DMA + 'MTPH' handoff window without
+  // overlapping live DXE SystemMemory in the GCD map.
   //
   StagingVa   = PcdGet64 (PcdAppleMtpStagingBase);
   StagingSize = PcdGet32 (PcdAppleMtpStagingSize);
   if ((StagingVa == 0ULL) ||
       (StagingSize < (APPLE_MTP_HANDOFF_OFFSET + sizeof (APPLE_MTP_PREBOOT_HANDOFF_RECORD))) ||
-      !MtpStagingRangeIsReservedInGcd (
-         StagingVa + APPLE_MTP_HANDOFF_OFFSET,
-         sizeof (APPLE_MTP_PREBOOT_HANDOFF_RECORD)
-         ))
+      !MtpStagingRangeIsReservedInGcd (StagingVa, (UINT64)StagingSize))
   {
     DEBUG ((DEBUG_INFO, "MTPHID: no reserved MTP staging carveout; leaving DockChannel untouched\n"));
     return EFI_SUCCESS;
@@ -1068,6 +1602,7 @@ AppleMtpHidDxeInitialize (
   Dev->CfgBase     = CfgBase;
   Dev->DataBase    = DataBase;
   Dev->StagingVa   = StagingVa;
+  Dev->StagingDva  = PcdGet64 (PcdAppleMtpStagingDva);
   Dev->StagingSize = StagingSize;
   InitializeListHead (&Dev->NotifyList);
   AppleMtpCoreInit (&Dev->Core);
@@ -1196,11 +1731,21 @@ AppleMtpHidDxeInitialize (
   Dev->TextInEx.RegisterKeyNotify   = MtpTextInExRegisterKeyNotify;
   Dev->TextInEx.UnregisterKeyNotify = MtpTextInExUnregisterKeyNotify;
 
-  Dev->Control.Revision       = APPLE_MTP_CONSOLE_CONTROL_PROTOCOL_REVISION;
-  Dev->Control.Suspend        = MtpControlSuspend;
-  Dev->Control.Resume         = MtpControlResume;
-  Dev->Control.PublishHandoff = MtpControlPublishHandoff;
-  Dev->Control.IsActive       = MtpControlIsActive;
+  Dev->Control.Revision          = APPLE_MTP_CONSOLE_CONTROL_PROTOCOL_REVISION;
+  Dev->Control.Suspend           = MtpControlSuspend;
+  Dev->Control.Resume            = MtpControlResume;
+  Dev->Control.PublishHandoff    = MtpControlPublishHandoff;
+  Dev->Control.IsActive          = MtpControlIsActive;
+  Dev->Control.BootstrapTrackpad = MtpControlBootstrapTrackpad;
+
+  Dev->SimplePointerMode.ResolutionX = APPLE_MTP_PTR_RESOLUTION;
+  Dev->SimplePointerMode.ResolutionY = APPLE_MTP_PTR_RESOLUTION;
+  Dev->SimplePointerMode.ResolutionZ = 0u;
+  Dev->SimplePointerMode.LeftButton  = TRUE;
+  Dev->SimplePointerMode.RightButton = TRUE;
+  Dev->SimplePointer.Reset           = MtpSimplePointerReset;
+  Dev->SimplePointer.GetState        = MtpSimplePointerGetState;
+  Dev->SimplePointer.Mode            = &Dev->SimplePointerMode;
 
   Status = gBS->CreateEvent (
                   EVT_NOTIFY_WAIT,
@@ -1219,6 +1764,17 @@ AppleMtpHidDxeInitialize (
                   MtpWaitForKeyExNotify,
                   Dev,
                   &Dev->TextInEx.WaitForKeyEx
+                  );
+  if (EFI_ERROR (Status)) {
+    goto ErrorCleanup;
+  }
+
+  Status = gBS->CreateEvent (
+                  EVT_NOTIFY_WAIT,
+                  TPL_NOTIFY,
+                  MtpWaitForPointerNotify,
+                  Dev,
+                  &Dev->SimplePointer.WaitForInput
                   );
   if (EFI_ERROR (Status)) {
     goto ErrorCleanup;
@@ -1274,12 +1830,25 @@ AppleMtpHidDxeInitialize (
     goto ErrorCleanup;
   }
 
+  if (Dev->Core.MultiTouch.Present) {
+    Status = gBS->InstallProtocolInterface (
+                    &Dev->Handle,
+                    &gEfiSimplePointerProtocolGuid,
+                    EFI_NATIVE_INTERFACE,
+                    &Dev->SimplePointer
+                    );
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_WARN, "MTPHID: failed to install SimplePointer protocol: %r\n", Status));
+    }
+  }
+
   mMtpDev = Dev;
   gBS->SetTimer (Dev->PollTimer, TimerPeriodic, APPLE_MTP_CONIN_POLL_PERIOD_100NS);
 
   DEBUG ((
     DEBUG_ERROR,
-    "MTPHID: ConIn keyboard ready (stm=%u kb=%u mt=%u rptIds=%u initBytes=%u handoff=0x%Lx)\n",
+    "MTPHID: ConIn keyboard%a ready (stm=%u kb=%u mt=%u rptIds=%u initBytes=%u handoff=0x%Lx)\n",
+    Dev->Core.MultiTouch.Present ? " + SimplePointer" : "",
     Dev->Core.Stm.Ready ? 1u : 0u,
     Dev->Core.Keyboard.Interface,
     Dev->Core.MultiTouch.Present ? Dev->Core.MultiTouch.Interface : 0u,
@@ -1301,6 +1870,10 @@ ErrorCleanup:
 
   if (Dev->KeyNotifyEvent != NULL) {
     gBS->CloseEvent (Dev->KeyNotifyEvent);
+  }
+
+  if (Dev->SimplePointer.WaitForInput != NULL) {
+    gBS->CloseEvent (Dev->SimplePointer.WaitForInput);
   }
 
   if (Dev->TextInEx.WaitForKeyEx != NULL) {

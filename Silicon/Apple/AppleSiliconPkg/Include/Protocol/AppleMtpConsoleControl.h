@@ -16,7 +16,7 @@
 
 #include <Uefi.h>
 
-#define APPLE_MTP_CONSOLE_CONTROL_PROTOCOL_REVISION  0x00010000u
+#define APPLE_MTP_CONSOLE_CONTROL_PROTOCOL_REVISION  0x00010001u
 
 typedef struct _APPLE_MTP_CONSOLE_CONTROL_PROTOCOL APPLE_MTP_CONSOLE_CONTROL_PROTOCOL;
 
@@ -61,12 +61,24 @@ BOOLEAN
   IN APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *This
   );
 
+/**
+  Optionally load trackpad firmware (tpmtfw.bin from ESP or NTFS) at
+  <= TPL_CALLBACK once block storage is connected, bootstrap MultiTouch, and
+  publish 'MTPH' with MT_READY so EFI_SIMPLE_POINTER_PROTOCOL goes live.
+**/
+typedef
+EFI_STATUS
+(EFIAPI *APPLE_MTP_CONSOLE_BOOTSTRAP_TRACKPAD)(
+  IN APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *This
+  );
+
 struct _APPLE_MTP_CONSOLE_CONTROL_PROTOCOL {
-  UINT32                             Revision;
-  APPLE_MTP_CONSOLE_SUSPEND          Suspend;
-  APPLE_MTP_CONSOLE_RESUME           Resume;
-  APPLE_MTP_CONSOLE_PUBLISH_HANDOFF  PublishHandoff;
-  APPLE_MTP_CONSOLE_IS_ACTIVE        IsActive;
+  UINT32                                Revision;
+  APPLE_MTP_CONSOLE_SUSPEND             Suspend;
+  APPLE_MTP_CONSOLE_RESUME              Resume;
+  APPLE_MTP_CONSOLE_PUBLISH_HANDOFF     PublishHandoff;
+  APPLE_MTP_CONSOLE_IS_ACTIVE           IsActive;
+  APPLE_MTP_CONSOLE_BOOTSTRAP_TRACKPAD  BootstrapTrackpad;
 };
 
 extern EFI_GUID  gAppleMtpConsoleControlProtocolGuid;

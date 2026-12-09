@@ -35,7 +35,9 @@
 [LibraryClasses]
   AppleDTLib
   ArmHvcLib
+  AuroraKblHwLib
   DebugLib
+  DebugPrintErrorLevelLib
   DxeServicesTableLib
   HobLib
   IoLib
@@ -60,16 +62,13 @@
   GraphicsConsoleHelperLib
   MuTelemetryHelperLib
   VariablePolicyHelperLib
-  UpdateFacsHardwareSignatureLib
 
 [Guids]
   gUefiShellFileGuid
   gMsStartOfBdsNotifyGuid
-  gDfciStartOfBdsNotifyGuid
   gMsBootMenuFormsetGuid
   gEfiEventPreReadyToBootGuid
   gEfiEventAfterReadyToBootGuid
-  gDfciSettingsManagerVarNamespace
   gAppleMtpConsoleDevicePathGuid
 
 [Protocols]
@@ -78,8 +77,6 @@
   gEfiBlockIoProtocolGuid           ## CONSUMES
   gEfiFirmwareVolume2ProtocolGuid   ## CONSUMES
   gEfiGraphicsOutputProtocolGuid    ## CONSUMES
-  gMsOSKProtocolGuid                ## CONSUMES
-  gMsSWMProtocolGuid                ## CONSUMES
   gTpmPpProtocolGuid                ## CONSUMES
   gEdkiiVariablePolicyProtocolGuid  ## CONSUMES
   gEfiSimpleFileSystemProtocolGuid  ## CONSUMES
@@ -88,6 +85,7 @@
   gEfiPxeBaseCodeProtocolGuid       ## CONSUMES
   gAppleEspNvramProtocolGuid        ## CONSUMES
   gAppleMtpConsoleControlProtocolGuid ## CONSUMES
+  gAuroraUsb4PolicyProtocolGuid     ## CONSUMES
 
 [Pcd]
   gPcBdsPkgTokenSpaceGuid.PcdPowerAndThermalRetries
@@ -102,7 +100,10 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleConnectAllForInternalShell
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
   gAppleSiliconPkgTokenSpaceGuid.PcdAuroraBootToBios
+  gAppleSiliconPkgTokenSpaceGuid.PcdDeviceAcpiTableStorageFile
   gAppleSiliconPkgTokenSpaceGuid.PcdSocAcpiTableStorageFile
+  gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile
+  gEfiMdeModulePkgTokenSpaceGuid.PcdPcieResizableBarSupport
 
 [Depex]
   TRUE
