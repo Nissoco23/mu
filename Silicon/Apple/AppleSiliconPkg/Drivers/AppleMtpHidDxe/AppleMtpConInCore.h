@@ -24,6 +24,8 @@ typedef uint8_t   UINT8;
 typedef uint16_t  UINT16;
 typedef uint32_t  UINT32;
 typedef uint64_t  UINT64;
+typedef int16_t   INT16;
+typedef int32_t   INT32;
 typedef size_t    UINTN;
 typedef uint16_t  CHAR16;
 typedef bool      BOOLEAN;
@@ -67,7 +69,27 @@ typedef void      VOID;
 #define APPLE_MTP_IFACE_COMM           0u
 #define APPLE_MTP_EVENT_INIT           0xF0u
 #define APPLE_MTP_EVENT_READY          0xF1u
+#define APPLE_MTP_CMD_RESET            0x40u
+#define APPLE_MTP_CMD_SEND_FW          0x95u
 #define APPLE_MTP_CMD_ENABLE           0xB4u
+#define APPLE_MTP_POWER_DIRECT         1u
+#define APPLE_MTP_POWER_TRANSACT       2u
+#define APPLE_MTP_PHASE_WILL           0u
+#define APPLE_MTP_PHASE_HAS            1u
+#define APPLE_MTP_POWER_SETTLE_MS      50u
+
+// Trackpad HIDF container header constants (matches AuroraMtpInput.h)
+#define APPLE_MTP_FW_MAGIC             0x46444948u  // 'HIDF'
+#define APPLE_MTP_FW_VERSION           1u
+#define APPLE_MTP_FW_HDR_SIZE          20u
+#define APPLE_MTP_FW_MAX_HDR           4096u
+#define APPLE_MTP_FW_MAX_DATA          0x000E0000u
+#define APPLE_MTP_FW_MAX_CONTAINER     (APPLE_MTP_FW_MAX_DATA + APPLE_MTP_FW_MAX_HDR)
+
+// Pointer accumulation clamp: prevents signed INT32 overflow inside EDK2
+// ConSplitter.c ((Delta * 0x10000) / Resolution).
+#define APPLE_MTP_PTR_MAX_ACCUM        4096
+#define APPLE_MTP_PTR_RESOLUTION       8u
 
 //
 // Shared UEFI -> Windows AppleMtpHid.sys preboot handoff contract
@@ -178,6 +200,34 @@ typedef struct {
 } APPLE_MTP_ENDPOINT;
 
 typedef struct {
+  BOOLEAN  Active;
+  INT16    LastX;
+  INT16    LastY;
+  INT32    RemX;
+  INT32    RemY;
+  UINT8    PrevFingerCount;
+  BOOLEAN  PhysicalDown;
+  BOOLEAN  LatchedRightClick;
+
+  // Tap-to-click 2-phase state for SimplePointer GetState()
+  BOOLEAN  TapCandidate;
+  UINT32   TapStartMs;
+  INT16    TapStartX;
+  INT16    TapStartY;
+  BOOLEAN  TapPressPending;
+  BOOLEAN  TapReleasePending;
+
+  // Accumulated SimplePointer snapshot
+  INT32    RelX;
+  INT32    RelY;
+  INT32    RelZ;
+  BOOLEAN  LeftButton;
+  BOOLEAN  RightButton;
+  BOOLEAN  StateChanged;
+  UINT32   TpReports;
+} APPLE_MTP_POINTER_STATE;
+
+typedef struct {
   APPLE_MTP_DC_STREAM  Stream;
   UINT8                TxSeq[APPLE_MTP_DC_MAX_IFACE];
 
@@ -207,6 +257,9 @@ typedef struct {
   UINT32               QueueHead;
   UINT32               QueueCount;
   UINT32               QueueDropped;
+
+  // MultiTouch trackpad -> EFI_SIMPLE_POINTER_PROTOCOL state
+  APPLE_MTP_POINTER_STATE  Ptr;
 
   // Telemetry counters
   UINT32               PacketsRx;
@@ -330,6 +383,45 @@ BOOLEAN
 AppleMtpCoreAdoptHandoff (
   APPLE_MTP_CONIN_CORE                    *Core,
   const APPLE_MTP_PREBOOT_HANDOFF_RECORD  *Handoff
+  );
+
+BOOLEAN
+AppleMtpCorePrepareFirmware (
+  const UINT8  *Container,
+  UINTN        ContainerLen,
+  UINT8        TargetInterface,
+  UINT8        *StagingOut,
+  UINTN        StagingCap,
+  UINTN        *OutPayloadLen
+  );
+
+BOOLEAN
+AppleMtpCoreDecodeTrackpadReport (
+  APPLE_MTP_CONIN_CORE  *Core,
+  const UINT8           *WireReport,
+  UINTN                 WireLen,
+  UINT32                NowMs
+  );
+
+VOID
+AppleMtpCoreResetPointer (
+  APPLE_MTP_CONIN_CORE  *Core,
+  BOOLEAN               ResetAnchor
+  );
+
+BOOLEAN
+AppleMtpCoreHasPointerState (
+  const APPLE_MTP_CONIN_CORE  *Core
+  );
+
+BOOLEAN
+AppleMtpCorePopPointerState (
+  APPLE_MTP_CONIN_CORE  *Core,
+  INT32                 *OutRelX,
+  INT32                 *OutRelY,
+  INT32                 *OutRelZ,
+  BOOLEAN               *OutLeftButton,
+  BOOLEAN               *OutRightButton
   );
 
 #endif

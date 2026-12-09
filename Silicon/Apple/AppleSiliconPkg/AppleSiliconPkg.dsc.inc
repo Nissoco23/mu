@@ -437,6 +437,7 @@
   # Services tables/Entry points
   RegisterFilterLib           |MdePkg/Library/RegisterFilterLibNull/RegisterFilterLibNull.inf
   AuroraKblHwLib              |AppleSiliconPkg/Library/AuroraKblHwLib/AuroraKblHwLib.inf
+  AuroraNtfsLib               |AppleSiliconPkg/Library/AuroraNtfsLib/AuroraNtfsLib.inf
 
 
 [LibraryClasses.common.SEC]

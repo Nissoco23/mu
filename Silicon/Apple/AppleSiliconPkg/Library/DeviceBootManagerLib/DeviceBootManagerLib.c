@@ -1112,6 +1112,21 @@ DeviceBootManagerBeforeConsole (
   }
 
   AddAppleMtpKeyboardToConIn ();
+
+  // Bootstrap built-in MTP trackpad for UEFI SimplePointer once NVMe partitions
+  // are connected (skipped when FastBoot=1 to minimize boot latency; AuroraBios
+  // still activates trackpad on demand if entered).
+  if (!HaveBiosCfg || (BiosCfg.FastBoot == 0u)) {
+    APPLE_MTP_CONSOLE_CONTROL_PROTOCOL  *MtpCtl = NULL;
+    if (!EFI_ERROR (gBS->LocateProtocol (&gAppleMtpConsoleControlProtocolGuid, NULL, (VOID **)&MtpCtl)) &&
+        (MtpCtl != NULL) &&
+        (MtpCtl->Revision >= 0x00010001u) &&
+        (MtpCtl->BootstrapTrackpad != NULL))
+    {
+      (VOID)MtpCtl->BootstrapTrackpad (MtpCtl);
+    }
+  }
+
   MsBootOptionsLibRegisterDefaultBootOptions ();
   *PlatformConsoles = GetPlatformConsoleList ();
 

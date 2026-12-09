@@ -1735,9 +1735,13 @@ STATIC CSM_U32 UefiPollInput (void *Ctx, CSM_INPUT_EVENT *Events, CSM_U32 MaxEve
   for (UINTN I = 0; I < H->PtrCount && Count < MaxEvents; I++) {
     EFI_SIMPLE_POINTER_STATE  St;
     if (!EFI_ERROR (H->Ptrs[I]->GetState (H->Ptrs[I], &St))) {
-      INT32  Dx = (INT32)(St.RelativeMovementX / 16);
-      INT32  Dy = (INT32)(St.RelativeMovementY / 16);
-      INT32  Btns = (St.LeftButton ? 1 : 0) | (St.RightButton ? 2 : 0);
+      UINT64  ResX = (H->Ptrs[I]->Mode != NULL && H->Ptrs[I]->Mode->ResolutionX > 0ULL) ? H->Ptrs[I]->Mode->ResolutionX : 8ULL;
+      UINT64  ResY = (H->Ptrs[I]->Mode != NULL && H->Ptrs[I]->Mode->ResolutionY > 0ULL) ? H->Ptrs[I]->Mode->ResolutionY : 8ULL;
+      INT32   DivX = (ResX > 16ULL) ? (INT32)(ResX / 8ULL) : 1;
+      INT32   DivY = (ResY > 16ULL) ? (INT32)(ResY / 8ULL) : 1;
+      INT32   Dx   = (INT32)(St.RelativeMovementX / DivX);
+      INT32   Dy   = (INT32)(St.RelativeMovementY / DivY);
+      INT32   Btns = (St.LeftButton ? 1 : 0) | (St.RightButton ? 2 : 0);
       if (Dx != 0 || Dy != 0 || Btns != (INT32)H->PrevMouseBtns) {
         H->PrevMouseBtns = (UINT8)Btns;
         Events[Count].Kind = CSM_INPUT_MOUSE_MOVE;
@@ -2342,6 +2346,10 @@ AuroraCsmEntryPoint (
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrN, &PtrHandles))) {
       for (I = 0; I < PtrN && H->PtrCount < 8u; I++) {
         EFI_SIMPLE_POINTER_PROTOCOL  *P = NULL;
+        // Skip ConSplitter's virtual aggregate handle to avoid double-polling and 0x10000 scaling mismatch.
+        if (PtrHandles[I] == gST->ConsoleInHandle) {
+          continue;
+        }
         if (!EFI_ERROR (gBS->HandleProtocol (PtrHandles[I], &gEfiSimplePointerProtocolGuid, (VOID **)&P)) && P != NULL) {
           P->Reset (P, FALSE);
           H->Ptrs[H->PtrCount++] = P;
@@ -2374,6 +2382,7 @@ AuroraCsmEntryPoint (
                L"Place an ISO in NVMe C:\\ISOs\\, USB/ESP, plug a USB drive, or connect USB-Ethernet for PXE.\r\n"
                L"Returning to UEFI Boot Manager in 3 seconds...\r\n");
         gBS->Stall (3000000);
+        AuroraMtpHwYieldToConIn (&H->Mtp);
         return EFI_NOT_FOUND;
       }
     }
@@ -2426,6 +2435,7 @@ AuroraCsmEntryPoint (
       EFI_ERROR (gBS->AllocatePages (AllocateAnyPages, EfiBootServicesData,
                                      EFI_SIZE_TO_PAGES (ScratchBytes), &ScratchAddr))) {
     DEBUG ((DEBUG_ERROR, "[CSM] ERROR: Failed to allocate guest RAM/VRAM\r\n"));
+    AuroraMtpHwYieldToConIn (&H->Mtp);
     return EFI_OUT_OF_RESOURCES;
   }
   ZeroMem ((VOID *)(UINTN)RamAddr, (UINTN)RamBytes);
@@ -2563,6 +2573,7 @@ AuroraCsmEntryPoint (
                        (CSM_U8 *)(UINTN)VramAddr, (CSM_U8 *)(UINTN)ScratchAddr,
                        ScratchBytes, BootMode, WantTso, TRUE)) {
     DEBUG ((DEBUG_ERROR, "[CSM] ERROR: CsmMachineInit failed for %a\r\n", H->Iso.Label));
+    AuroraMtpHwYieldToConIn (&H->Mtp);
     return EFI_LOAD_ERROR;
   }
 

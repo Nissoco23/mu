@@ -28,6 +28,7 @@
 
 [LibraryClasses]
   AppleDTLib
+  AuroraNtfsLib
   BaseLib
   BaseMemoryLib
   CacheMaintenanceLib
@@ -46,13 +47,17 @@
   gEfiEventExitBootServicesGuid
 
 [Protocols]
+  gEfiBlockIoProtocolGuid               ## CONSUMES
   gEfiDevicePathProtocolGuid            ## PRODUCES
+  gEfiSimpleFileSystemProtocolGuid      ## CONSUMES
+  gEfiSimplePointerProtocolGuid         ## PRODUCES
   gEfiSimpleTextInProtocolGuid          ## PRODUCES
   gEfiSimpleTextInputExProtocolGuid     ## PRODUCES
   gAppleMtpConsoleControlProtocolGuid   ## PRODUCES
 
 [Pcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingBase
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingDva
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpStagingSize
 
 [Depex]

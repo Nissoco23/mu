@@ -2284,6 +2284,10 @@ AuroraMtpHwInit (
   }
 
   // Step 4: Load tpmtfw.bin (ESP or Windows NTFS) & bootstrap MultiTouch Trackpad!
+  if (Ctx->MultiTouch.Present && Ctx->MultiTouch.Ready && !Ctx->FwLoaded) {
+    Ctx->FwLoaded = TRUE;
+    AsciiStrCpyS (Ctx->FwSource, sizeof (Ctx->FwSource), "MTPH");
+  }
   if (Ctx->MultiTouch.Present && !Ctx->MultiTouch.Ready && Ctx->StagingVa != 0ULL && Ctx->StagingSize >= 0x10000u) {
     UINT8  *FwContainer = AllocatePool (AURORA_MTP_FW_MAX_CONTAINER);
     UINTN  FwLen        = 0;
@@ -2297,13 +2301,16 @@ AuroraMtpHwInit (
           sizeof (Ctx->FwSource)
           )) {
       UINTN  PayloadLen = 0;
+      UINTN  SafeCap    = (Ctx->StagingSize < AURORA_MTP_HANDOFF_OFFSET)
+                          ? (UINTN)Ctx->StagingSize
+                          : (UINTN)AURORA_MTP_HANDOFF_OFFSET;
 
       if (AuroraMtpPrepareFirmware (
             FwContainer,
             FwLen,
             Ctx->MultiTouch.Interface,
             (UINT8 *)(UINTN)Ctx->StagingVa,
-            Ctx->StagingSize,
+            SafeCap,
             &PayloadLen
             )) {
         WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)Ctx->StagingVa, PayloadLen);
@@ -2481,8 +2488,26 @@ AuroraMtpHwResume (
     return;
   }
 
-  // Re-acquire exclusive DockChannel ownership from AppleMtpHidDxe.
+  // Re-acquire exclusive DockChannel ownership from AppleMtpHidDxe and
+  // re-sync TxSeq / MultiTouch readiness from 'MTPH' in case DXE sent commands.
   MtpConsoleControlSuspend ();
+  if ((Ctx->StagingVa != 0ULL) &&
+      (Ctx->StagingSize >= (AURORA_MTP_HANDOFF_OFFSET + sizeof (AURORA_MTP_PREBOOT_HANDOFF))))
+  {
+    AURORA_MTP_PREBOOT_HANDOFF  *Src  = (AURORA_MTP_PREBOOT_HANDOFF *)(UINTN)(Ctx->StagingVa + AURORA_MTP_HANDOFF_OFFSET);
+    AURORA_MTP_PREBOOT_HANDOFF  *Copy = AllocatePool (sizeof (*Copy));
+    if (Copy != NULL) {
+      InvalidateDataCacheRange ((VOID *)Src, sizeof (*Src));
+      CopyMem (Copy, Src, sizeof (*Copy));
+      if (AuroraMtpValidatePrebootHandoff (Copy)) {
+        CopyMem (Ctx->TxSeq, Copy->TxSeq, sizeof (Ctx->TxSeq));
+        if ((Copy->Flags & AURORA_MTP_HANDOFF_FLAG_MT_READY) != 0u) {
+          Ctx->MultiTouch.Ready = TRUE;
+        }
+      }
+      FreePool (Copy);
+    }
+  }
   AuroraMtpStreamConsume (&Ctx->Stream);
   if (Ctx->IrqBase != 0ULL && Ctx->CfgBase != 0ULL) {
     UINT32  Mask = MmioRead32 ((UINTN)(Ctx->IrqBase + AURORA_DC_IRQ_MASK));

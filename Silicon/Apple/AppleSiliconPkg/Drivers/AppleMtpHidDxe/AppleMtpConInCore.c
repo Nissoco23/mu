@@ -26,6 +26,14 @@ RdLe16 (
   return (UINT16)((UINT16)P[0] | ((UINT16)P[1] << 8));
 }
 
+static INT16
+RdLeS16 (
+  const UINT8  *P
+  )
+{
+  return (INT16)RdLe16 (P);
+}
+
 static UINT32
 RdLe32 (
   const UINT8  *P
@@ -1027,6 +1035,13 @@ HandleDecodedPacket (
         Core->Keyboard.UsesReportIds,
         NowMs
         );
+    } else if (Core->MultiTouch.Present && (Pkt->Interface == Core->MultiTouch.Interface)) {
+      (VOID)AppleMtpCoreDecodeTrackpadReport (
+              Core,
+              Pkt->Payload,
+              Pkt->PayloadLength,
+              NowMs
+              );
     }
   }
 }
@@ -1200,4 +1215,396 @@ AppleMtpCoreAdoptHandoff (
   }
 
   return (Core->Stm.Present || Core->Keyboard.Present || Core->MultiTouch.Present);
+}
+
+//
+// MultiTouch Trackpad Firmware Prep + Touch Decoder + SimplePointer State
+//
+#define MTP_TP_REPORT_ID         0x75u
+#define MTP_TP_HDR_LEN           38u
+#define MTP_TP_FINGER_COUNT_OFF  18u
+#define MTP_TP_BUTTONS_OFF       24u
+#define MTP_TP_FINGER_STRIDE     30u
+#define MTP_TP_FINGER_X_OFF      4u
+#define MTP_TP_FINGER_Y_OFF      6u
+#define MTP_TP_FINGER_MAJOR_OFF  18u
+#define SPI_TP_REPORT_ID         0x02u
+#define SPI_TP_HDR_LEN           46u
+#define SPI_TP_FINGER_COUNT_OFF  20u
+#define SPI_TP_BUTTONS_OFF       1u
+#define TP_JUMP_GUARD_RAW        3500
+#define TP_MOTION_DIVISOR        4
+#define TP_MOTION_STEP_CLAMP     96
+#define TP_TAP_MAX_TIME_MS       220u
+#define TP_TAP_MAX_DIST_RAW      260
+
+static INT32
+MtpClampInt32 (
+  INT32  Val,
+  INT32  Lo,
+  INT32  Hi
+  )
+{
+  if (Val < Lo) {
+    return Lo;
+  }
+
+  if (Val > Hi) {
+    return Hi;
+  }
+
+  return Val;
+}
+
+static INT32
+MtpScaleMotion (
+  INT32  RawDelta,
+  INT32  *Rem
+  )
+{
+  INT32  Total = RawDelta + *Rem;
+  INT32  Step  = Total / TP_MOTION_DIVISOR;
+
+  *Rem = Total - Step * TP_MOTION_DIVISOR;
+  return MtpClampInt32 (Step, -TP_MOTION_STEP_CLAMP, TP_MOTION_STEP_CLAMP);
+}
+
+BOOLEAN
+AppleMtpCorePrepareFirmware (
+  const UINT8  *Container,
+  UINTN        ContainerLen,
+  UINT8        TargetInterface,
+  UINT8        *StagingOut,
+  UINTN        StagingCap,
+  UINTN        *OutPayloadLen
+  )
+{
+  UINT32  Magic;
+  UINT32  Version;
+  UINT32  HdrLen;
+  UINT32  DataLen;
+  UINT32  IfaceOff;
+  UINTN   SafeCap;
+
+  if ((Container == NULL) || (StagingOut == NULL) || (OutPayloadLen == NULL)) {
+    return FALSE;
+  }
+
+  *OutPayloadLen = 0u;
+  if ((TargetInterface == APPLE_MTP_IFACE_COMM) || (TargetInterface >= APPLE_MTP_DC_MAX_IFACE)) {
+    return FALSE;
+  }
+
+  if ((ContainerLen < APPLE_MTP_FW_HDR_SIZE) || (ContainerLen > APPLE_MTP_FW_MAX_CONTAINER)) {
+    return FALSE;
+  }
+
+  Magic    = RdLe32 (Container + 0u);
+  Version  = RdLe32 (Container + 4u);
+  HdrLen   = RdLe32 (Container + 8u);
+  DataLen  = RdLe32 (Container + 12u);
+  IfaceOff = RdLe32 (Container + 16u);
+  if ((Magic != APPLE_MTP_FW_MAGIC) || (Version != APPLE_MTP_FW_VERSION)) {
+    return FALSE;
+  }
+
+  if ((HdrLen < APPLE_MTP_FW_HDR_SIZE) || (HdrLen > APPLE_MTP_FW_MAX_HDR) || ((UINTN)HdrLen > ContainerLen)) {
+    return FALSE;
+  }
+
+  if ((DataLen == 0u) || (DataLen > APPLE_MTP_FW_MAX_DATA) || ((UINTN)DataLen > (ContainerLen - (UINTN)HdrLen))) {
+    return FALSE;
+  }
+
+  // Strictly enforce StagingCap <= APPLE_MTP_HANDOFF_OFFSET so firmware DMA
+  // payload can never overlap the 'MTPH' preboot handoff or telemetry page.
+  SafeCap = (StagingCap < (UINTN)APPLE_MTP_HANDOFF_OFFSET) ? StagingCap : (UINTN)APPLE_MTP_HANDOFF_OFFSET;
+  if ((IfaceOff >= DataLen) || ((UINTN)DataLen > SafeCap)) {
+    return FALSE;
+  }
+
+  MTP_CORE_COPY (StagingOut, Container + HdrLen, DataLen);
+  StagingOut[IfaceOff] = TargetInterface;
+  *OutPayloadLen       = (UINTN)DataLen;
+  return TRUE;
+}
+
+BOOLEAN
+AppleMtpCoreDecodeTrackpadReport (
+  APPLE_MTP_CONIN_CORE  *Core,
+  const UINT8           *WireReport,
+  UINTN                 WireLen,
+  UINT32                NowMs
+  )
+{
+  APPLE_MTP_POINTER_STATE  *Ptr;
+  const UINT8              *Frame;
+  UINTN                    FrameLen;
+  UINTN                    HdrLen;
+  UINTN                    CountOff;
+  UINTN                    BtnOff;
+  UINT8                    HwCount;
+  UINT8                    ActiveCount = 0u;
+  BOOLEAN                  PhysDown;
+  BOOLEAN                  NewLeft;
+  BOOLEAN                  NewRight;
+  INT16                    PrimaryX = 0;
+  INT16                    PrimaryY = 0;
+  INT32                    Dx       = 0;
+  INT32                    Dy       = 0;
+  UINT32                   I;
+
+  if ((Core == NULL) || (WireReport == NULL) || (WireLen < MTP_TP_HDR_LEN)) {
+    return FALSE;
+  }
+
+  Frame    = WireReport;
+  FrameLen = WireLen;
+  HdrLen   = MTP_TP_HDR_LEN;
+  CountOff = MTP_TP_FINGER_COUNT_OFF;
+  BtnOff   = MTP_TP_BUTTONS_OFF;
+
+  // Detect MTP 0x75 prefixed frame, SPI 0x02 frame, or raw 38B+30N frame;
+  // silently ignore non-touch/heartbeat packets (0x60, 0x52, etc.).
+  if ((WireLen >= (1u + MTP_TP_HDR_LEN)) &&
+      (WireReport[0] == MTP_TP_REPORT_ID) &&
+      (((WireLen - 1u - MTP_TP_HDR_LEN) % MTP_TP_FINGER_STRIDE) == 0u))
+  {
+    Frame    = WireReport + 1u;
+    FrameLen = WireLen - 1u;
+  } else if ((WireLen >= SPI_TP_HDR_LEN) &&
+             (WireReport[0] == SPI_TP_REPORT_ID) &&
+             (((WireLen - SPI_TP_HDR_LEN) % MTP_TP_FINGER_STRIDE) == 0u))
+  {
+    HdrLen   = SPI_TP_HDR_LEN;
+    CountOff = SPI_TP_FINGER_COUNT_OFF;
+    BtnOff   = SPI_TP_BUTTONS_OFF;
+  } else if (((WireLen - MTP_TP_HDR_LEN) % MTP_TP_FINGER_STRIDE) != 0u) {
+    return FALSE;
+  }
+
+  HwCount = Frame[CountOff];
+  if ((HwCount > 16u) || ((HdrLen + (UINTN)HwCount * MTP_TP_FINGER_STRIDE) > FrameLen)) {
+    return FALSE;
+  }
+
+  PhysDown = ((Frame[BtnOff] & 1u) != 0u);
+  for (I = 0u; I < HwCount; I++) {
+    const UINT8  *F = Frame + HdrLen + (UINTN)I * MTP_TP_FINGER_STRIDE;
+    if (RdLeS16 (F + MTP_TP_FINGER_MAJOR_OFF) == 0) {
+      continue;
+    }
+
+    if (ActiveCount == 0u) {
+      PrimaryX = RdLeS16 (F + MTP_TP_FINGER_X_OFF);
+      PrimaryY = RdLeS16 (F + MTP_TP_FINGER_Y_OFF);
+    }
+
+    ActiveCount++;
+  }
+
+  Ptr = &Core->Ptr;
+  Ptr->TpReports++;
+
+  // Reset tracking anchor whenever finger count changes so lifting one finger
+  // out of a 2-finger contact never causes a cursor jump.
+  if (ActiveCount >= 1u) {
+    if (Ptr->Active && (ActiveCount == Ptr->PrevFingerCount)) {
+      INT32  RawDx = (INT32)PrimaryX - (INT32)Ptr->LastX;
+      INT32  RawDy = (INT32)Ptr->LastY - (INT32)PrimaryY;
+      if ((RawDx > -TP_JUMP_GUARD_RAW) && (RawDx < TP_JUMP_GUARD_RAW) &&
+          (RawDy > -TP_JUMP_GUARD_RAW) && (RawDy < TP_JUMP_GUARD_RAW))
+      {
+        Dx = MtpScaleMotion (RawDx, &Ptr->RemX);
+        Dy = MtpScaleMotion (RawDy, &Ptr->RemY);
+      } else {
+        Ptr->RemX = 0;
+        Ptr->RemY = 0;
+      }
+    } else {
+      Ptr->Active = TRUE;
+      Ptr->RemX   = 0;
+      Ptr->RemY   = 0;
+    }
+
+    Ptr->LastX = PrimaryX;
+    Ptr->LastY = PrimaryY;
+  } else {
+    Ptr->Active = FALSE;
+    Ptr->RemX   = 0;
+    Ptr->RemY   = 0;
+  }
+
+  // Clickpad button latching: 2+ fingers at physical click-down -> RightButton;
+  // 1 finger -> LeftButton; held until physical release.
+  if (PhysDown && !Ptr->PhysicalDown) {
+    Ptr->LatchedRightClick = (ActiveCount >= 2u);
+  } else if (!PhysDown) {
+    Ptr->LatchedRightClick = FALSE;
+  }
+
+  NewLeft  = (PhysDown && !Ptr->LatchedRightClick);
+  NewRight = (PhysDown && Ptr->LatchedRightClick);
+
+  // Tap-to-click (brief 1-finger tap without physical click) -> 2-phase press+release
+  if (PhysDown) {
+    Ptr->TapCandidate = FALSE;
+  } else if (ActiveCount == 1u) {
+    if (Ptr->PrevFingerCount == 0u) {
+      Ptr->TapCandidate = TRUE;
+      Ptr->TapStartMs   = NowMs;
+      Ptr->TapStartX    = PrimaryX;
+      Ptr->TapStartY    = PrimaryY;
+    } else if (Ptr->TapCandidate) {
+      INT32  Dtx = (INT32)PrimaryX - (INT32)Ptr->TapStartX;
+      INT32  Dty = (INT32)PrimaryY - (INT32)Ptr->TapStartY;
+      if (((NowMs - Ptr->TapStartMs) > TP_TAP_MAX_TIME_MS) ||
+          ((Dtx * Dtx + Dty * Dty) > (TP_TAP_MAX_DIST_RAW * TP_TAP_MAX_DIST_RAW)))
+      {
+        Ptr->TapCandidate = FALSE;
+      }
+    }
+  } else if (ActiveCount == 0u) {
+    if (Ptr->TapCandidate && (Ptr->PrevFingerCount == 1u) &&
+        ((NowMs - Ptr->TapStartMs) <= TP_TAP_MAX_TIME_MS))
+    {
+      Ptr->TapPressPending = TRUE;
+    }
+
+    Ptr->TapCandidate = FALSE;
+  } else {
+    Ptr->TapCandidate = FALSE;
+  }
+
+  Ptr->PrevFingerCount = ActiveCount;
+  Ptr->PhysicalDown    = PhysDown;
+
+  if ((Dx != 0) || (Dy != 0) ||
+      (NewLeft != Ptr->LeftButton) ||
+      (NewRight != Ptr->RightButton) ||
+      Ptr->TapPressPending)
+  {
+    Ptr->RelX         = MtpClampInt32 (Ptr->RelX + Dx, -APPLE_MTP_PTR_MAX_ACCUM, APPLE_MTP_PTR_MAX_ACCUM);
+    Ptr->RelY         = MtpClampInt32 (Ptr->RelY + Dy, -APPLE_MTP_PTR_MAX_ACCUM, APPLE_MTP_PTR_MAX_ACCUM);
+    Ptr->LeftButton   = NewLeft;
+    Ptr->RightButton  = NewRight;
+    Ptr->StateChanged = TRUE;
+  }
+
+  return TRUE;
+}
+
+VOID
+AppleMtpCoreResetPointer (
+  APPLE_MTP_CONIN_CORE  *Core,
+  BOOLEAN               ResetAnchor
+  )
+{
+  if (Core == NULL) {
+    return;
+  }
+
+  Core->Ptr.RelX              = 0;
+  Core->Ptr.RelY              = 0;
+  Core->Ptr.RelZ              = 0;
+  Core->Ptr.LeftButton        = FALSE;
+  Core->Ptr.RightButton       = FALSE;
+  Core->Ptr.StateChanged      = FALSE;
+  Core->Ptr.TapCandidate      = FALSE;
+  Core->Ptr.TapPressPending   = FALSE;
+  Core->Ptr.TapReleasePending = FALSE;
+  if (ResetAnchor) {
+    Core->Ptr.Active            = FALSE;
+    Core->Ptr.RemX              = 0;
+    Core->Ptr.RemY              = 0;
+    Core->Ptr.PhysicalDown      = FALSE;
+    Core->Ptr.LatchedRightClick = FALSE;
+    Core->Ptr.PrevFingerCount   = 0u;
+  }
+}
+
+BOOLEAN
+AppleMtpCoreHasPointerState (
+  const APPLE_MTP_CONIN_CORE  *Core
+  )
+{
+  if (Core == NULL) {
+    return FALSE;
+  }
+
+  return (Core->Ptr.StateChanged || Core->Ptr.TapPressPending || Core->Ptr.TapReleasePending);
+}
+
+BOOLEAN
+AppleMtpCorePopPointerState (
+  APPLE_MTP_CONIN_CORE  *Core,
+  INT32                 *OutRelX,
+  INT32                 *OutRelY,
+  INT32                 *OutRelZ,
+  BOOLEAN               *OutLeftButton,
+  BOOLEAN               *OutRightButton
+  )
+{
+  APPLE_MTP_POINTER_STATE  *Ptr;
+
+  if ((Core == NULL) || !AppleMtpCoreHasPointerState (Core)) {
+    return FALSE;
+  }
+
+  Ptr = &Core->Ptr;
+  if (OutRelX != NULL) {
+    *OutRelX = Ptr->RelX;
+  }
+
+  if (OutRelY != NULL) {
+    *OutRelY = Ptr->RelY;
+  }
+
+  if (OutRelZ != NULL) {
+    *OutRelZ = Ptr->RelZ;
+  }
+
+  Ptr->RelX = 0;
+  Ptr->RelY = 0;
+  Ptr->RelZ = 0;
+
+  if (Ptr->TapPressPending) {
+    if (OutLeftButton != NULL) {
+      *OutLeftButton = TRUE;
+    }
+
+    if (OutRightButton != NULL) {
+      *OutRightButton = FALSE;
+    }
+
+    Ptr->TapPressPending   = FALSE;
+    Ptr->TapReleasePending = TRUE;
+    Ptr->StateChanged      = TRUE;
+    return TRUE;
+  }
+
+  if (Ptr->TapReleasePending) {
+    if (OutLeftButton != NULL) {
+      *OutLeftButton = Ptr->LeftButton;
+    }
+
+    if (OutRightButton != NULL) {
+      *OutRightButton = Ptr->RightButton;
+    }
+
+    Ptr->TapReleasePending = FALSE;
+    Ptr->StateChanged      = FALSE;
+    return TRUE;
+  }
+
+  if (OutLeftButton != NULL) {
+    *OutLeftButton = Ptr->LeftButton;
+  }
+
+  if (OutRightButton != NULL) {
+    *OutRightButton = Ptr->RightButton;
+  }
+
+  Ptr->StateChanged = FALSE;
+  return TRUE;
 }
