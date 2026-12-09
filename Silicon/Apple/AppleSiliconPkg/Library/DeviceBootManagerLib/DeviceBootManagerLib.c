@@ -1198,7 +1198,7 @@ AuroraCheckJ804MailboxHotkey (
 {
   dt_node_t                        *Chosen;
   CONST UINT8                      *Prop;
-  size_t                           PropLen   = 0;
+  UINTN                           PropLen   = 0;
   UINT64                           Base;
   UINT32                           Size;
   UINT32                           Gsiv;
@@ -2028,7 +2028,7 @@ AuroraDrawCsmPostScreen (
   }
 
   if (Root != NULL) {
-    size_t       Len = 0;
+    UINTN        Len = 0;
     CONST CHAR8  *T  = (CONST CHAR8 *)dt_node_prop (Root, "target-type", &Len);
     if (T != NULL && Len > 0 && T[0] != '\0') {
       BoardTag = T;

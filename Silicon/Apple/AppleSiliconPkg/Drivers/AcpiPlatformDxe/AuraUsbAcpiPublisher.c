@@ -542,7 +542,7 @@ BuilderExtractFromNode (
 
   for (i = 0; i < SpecCount; i++) {
     CONST TUNABLE_SPEC  *S = &Specs[i];
-    size_t              Len = 0;
+    UINTN              Len = 0;
     CONST VOID          *Raw = dt_node_prop (Node, S->AdtName, &Len);
 
     if ((Raw == NULL) && (AsciiStrCmp (S->AdtName, "tunable_ATC0AXI2AF") == 0)) {
@@ -670,7 +670,7 @@ ReadHpmUsid (
   )
 {
   CHAR8        Path[40];
-  size_t       Len = 0;
+  UINTN       Len = 0;
   CONST UINT8  *Reg;
 
   AsciiSPrint (Path, sizeof (Path), "/arm-io/nub-spmi-a0/hpm%u", PortIndex);
@@ -935,7 +935,7 @@ AuraInstallUsbTables (
   )
 {
   CONST VOID                 *Prop;
-  size_t                     Len = 0;
+  UINTN                     Len = 0;
   UINT32                     ChipId = 0;
   UINT32                     BoardId = 0;
   CONST AURA_USB_BOARD_DESC  *Board;
@@ -1042,7 +1042,7 @@ AuraInstallUsbTables (
     Node = dt_get (NodeName);
     if (Node != NULL) {
       CONST VOID  *Drom;
-      size_t      DromLen = 0;
+      UINTN      DromLen = 0;
       BuilderExtractFromNode (&Usb4Builder, Node, (UINT16)p, Board->AcioTunables, Board->AcioTunableCount);
       Drom = dt_node_prop (Node, "thunderbolt-drom", &DromLen);
       if ((Drom != NULL) && (DromLen > 0) && (DromLen <= 1024)) {

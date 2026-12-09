@@ -551,7 +551,7 @@ ProbeJ804GpuPool (
 {
   dt_node_t                        *Chosen;
   CONST UINT8                      *Prop;
-  size_t                           PropLen = 0;
+  UINTN                           PropLen = 0;
   UINT64                           Ipa;
   UINT64                           Size;
   EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Desc;
@@ -1133,7 +1133,7 @@ PopulateTelemetryAndBootOptions (
     dt_node_t    *Root     = dt_get ("/");
     CONST CHAR8  *AdtModel = NULL;
     CONST CHAR8  *AdtTgt   = NULL;
-    size_t       Len       = 0;
+    UINTN       Len       = 0;
     CONST CHAR8  *ModelNum = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemModelNumber);
     CONST CHAR8  *Sku      = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemSku);
     CONST CHAR8  *CpuModel = (CONST CHAR8 *)FixedPcdGetPtr (PcdSmbiosCpuModel);
