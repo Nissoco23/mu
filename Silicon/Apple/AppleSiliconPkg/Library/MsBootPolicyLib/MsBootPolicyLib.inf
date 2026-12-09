@@ -26,8 +26,6 @@
 [Packages]
   MdePkg/MdePkg.dec
   PcBdsPkg/PcBdsPkg.dec
-  OemPkg/OemPkg.dec
-  DfciPkg/DfciPkg.dec
   MsCorePkg/MsCorePkg.dec
   MdeModulePkg/MdeModulePkg.dec
 
@@ -40,8 +38,6 @@
   MsPlatformDevicesLib
 
 [Protocols]
-  gDfciSettingAccessProtocolGuid      ## CONSUMES
-  gMsButtonServicesProtocolGuid       ## CONSUMES
 
 [Guids]
 

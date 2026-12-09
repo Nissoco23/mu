@@ -60,16 +60,13 @@
   GraphicsConsoleHelperLib
   MuTelemetryHelperLib
   VariablePolicyHelperLib
-  UpdateFacsHardwareSignatureLib
 
 [Guids]
   gUefiShellFileGuid
   gMsStartOfBdsNotifyGuid
-  gDfciStartOfBdsNotifyGuid
   gMsBootMenuFormsetGuid
   gEfiEventPreReadyToBootGuid
   gEfiEventAfterReadyToBootGuid
-  gDfciSettingsManagerVarNamespace
   gAppleMtpConsoleDevicePathGuid
 
 [Protocols]
@@ -78,8 +75,6 @@
   gEfiBlockIoProtocolGuid           ## CONSUMES
   gEfiFirmwareVolume2ProtocolGuid   ## CONSUMES
   gEfiGraphicsOutputProtocolGuid    ## CONSUMES
-  gMsOSKProtocolGuid                ## CONSUMES
-  gMsSWMProtocolGuid                ## CONSUMES
   gTpmPpProtocolGuid                ## CONSUMES
   gEdkiiVariablePolicyProtocolGuid  ## CONSUMES
   gEfiSimpleFileSystemProtocolGuid  ## CONSUMES

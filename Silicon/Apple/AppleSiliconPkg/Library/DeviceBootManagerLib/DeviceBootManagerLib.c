@@ -17,7 +17,6 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Guid/EventGroup.h>
 #include <Guid/GlobalVariable.h>
 #include <Guid/MsBootMenuGuid.h>
-#include <Guid/DfciPacketHeader.h>
 
 #include <IndustryStandard/Acpi.h>
 #include <IndustryStandard/Pci.h>
@@ -28,7 +27,6 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/BlockIo.h>
 #include <Protocol/FirmwareVolume2.h>
 #include <Protocol/GraphicsOutput.h>
-#include <Protocol/OnScreenKeyboard.h>
 #include <Protocol/PciIo.h>
 #include <Protocol/PxeBaseCode.h>
 #include <Protocol/SimpleFileSystem.h>
@@ -71,7 +69,6 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Library/MsNVBootReasonLib.h>
 #include <Library/MuTelemetryHelperLib.h>
 #include <Library/VariablePolicyHelperLib.h>
-#include <Library/UpdateFacsHardwareSignatureLib.h>
 
 #include <Settings/BootMenuSettings.h>
 #include <Settings/DfciSettings.h>
@@ -416,87 +413,6 @@ BdsBootLockBootVariables (
 }
 
 /**
- * Enable the On Screen Keyboard
- *
- *
- * @return VOID
- */
-static
-VOID
-EnableOSK (
-  VOID
-  )
-{
-  EFI_STATUS                         Status;
-  MS_ONSCREEN_KEYBOARD_PROTOCOL      *OSKProtocol;
-  MS_SIMPLE_WINDOW_MANAGER_PROTOCOL  *SWMProtocol;
-
-  //
-  // Enable on-screen keyboard icon auto-display mode.  This will cause the keyboard
-  // icon to be presented when an application (launched by BDS) waits on the keyboards
-  // Simple Text In (or Extended) event.
-  //
-
-  // Locate the on-screen keyboard (OSK) protocol
-  //
-  Status = gBS->LocateProtocol (
-                  &gMsOSKProtocolGuid,
-                  NULL,
-                  (VOID **)&OSKProtocol
-                  );
-
-  if (EFI_ERROR (Status)) {
-    OSKProtocol = NULL;
-    DEBUG ((DEBUG_WARN, "WARN: Failed to find the on-screen keyboard protocol (%r).\r\n", Status));
-  } else {
-    // Configure the OSK size, position, and state (75% of screen width, bottom right
-    // position, docked) - this is most compatible with the Windows 10 English-localized
-    // Bitlocker PIN screen.  The keyboard is not displayed by default.
-    //
-    OSKProtocol->ShowKeyboard (OSKProtocol, FALSE);
-    OSKProtocol->SetKeyboardSize (OSKProtocol, 75);
-    OSKProtocol->SetKeyboardPosition (OSKProtocol, BottomRight, Docked);
-    OSKProtocol->ShowDockAndCloseButtons (OSKProtocol, TRUE);
-
-    // Configure the OSK icon position (used to launch on-screen keyboard).  The keyboard
-    // icon is not displayed by default.
-    //
-    OSKProtocol->ShowKeyboardIcon (OSKProtocol, FALSE);
-    OSKProtocol->SetKeyboardIconPosition (OSKProtocol, BottomRight);
-
-    // Configure the OSK icon for auto-enable and self-refresh modes.
-    //
-    OSKProtocol->SetKeyboardMode (OSKProtocol, (OSK_MODE_AUTOENABLEICON | OSK_MODE_SELF_REFRESH));
-  }
-
-  //
-  // Disable the mouse pointer.  This allows a 3rd party application to render the pointer themselves
-  // if they wish.  If the on-screen keyboard auto activates or if we launch our own application that
-  // requires mouse pointer (ex: FrontPage), they will re-enable our mouse pointer.
-  //
-
-  // Locate the Simple Window Manager (SWM) protocol
-  //
-  Status = gBS->LocateProtocol (
-                  &gMsSWMProtocolGuid,
-                  NULL,
-                  (VOID **)&SWMProtocol
-                  );
-
-  if (EFI_ERROR (Status)) {
-    SWMProtocol = NULL;
-    DEBUG ((DEBUG_WARN, "WARN: Failed to find the Simple Window Manager protocol (%r).\r\n", Status));
-  } else {
-    // Disable the mouse pointer.
-    //
-    SWMProtocol->EnableMousePointer (
-                   SWMProtocol,
-                   FALSE
-                   );
-  }
-}
-
-/**
  * Print Memory Map
  *
  * @return VOID
@@ -651,7 +567,6 @@ PreReadyToBoot (
   )
 {
   BdsBootLockBootVariables ();
-  EnableOSK ();
 
   gBS->CloseEvent (Event);
   return;
@@ -729,7 +644,6 @@ PostReadyToBoot (
     }
 
     PrintMemoryMap ();
-    Status = UpdateFacsHardwareSignature (DefaultFacsHwSigAlgorithm);
   }
 
   if (!BootCurrentIsInternalShell ()) {
@@ -804,11 +718,6 @@ DeviceBootManagerBdsEntry (
   )
 {
   EfiEventGroupSignal (&gMsStartOfBdsNotifyGuid);
-
-  //
-  // Also signal the DFCI version of this event.
-  //
-  EfiEventGroupSignal (&gDfciStartOfBdsNotifyGuid);
 
   UpdateRebootReason ();
 }
