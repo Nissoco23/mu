@@ -404,11 +404,9 @@ AppleApplyUsbDisabledPolicy (
   UINT32                        Disabled;
   EFI_STATUS                    Status;
 
-  // Other platform tables retain their existing publication policy.
-  if ((Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')) ||
-      ((CompareMem (&Header->OemTableId, "J813", 4) != 0) &&
-       (CompareMem (&Header->OemTableId, "J815", 4) != 0) &&
-       (CompareMem (&Header->OemTableId, "J516", 4) != 0)))
+  // Board packages whose DSDT defines \_SB.AUSD opt in via PcdAppleUsbDisabledAcpiPolicy.
+  if (!FixedPcdGetBool (PcdAppleUsbDisabledAcpiPolicy) ||
+      (Header->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')))
   {
     return EFI_SUCCESS;
   }
@@ -488,8 +486,8 @@ Done:
   return Status;
 }
 
-// The dedicated J813 manual-DVFS owner is absent unless Aura explicitly
-// transfers ownership. Legacy and malformed markers never enable it.
+// The manual-DVFS owner SSDT is absent unless Aura explicitly transfers
+// ownership. Legacy and malformed markers never enable it.
 STATIC
 BOOLEAN
 AppleCpuFreqTableAdmitted (
@@ -505,8 +503,8 @@ AppleCpuFreqTableAdmitted (
     return FALSE;
   }
   if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
-      ((CompareMem (&Table->OemTableId, "J813CPUF", 8) != 0) &&
-       (CompareMem (&Table->OemTableId, "J815CPUF", 8) != 0)))
+      !FixedPcdGetBool (PcdAppleCpuFreqAcpiPolicy) ||
+      (CompareMem ((CONST CHAR8 *)&Table->OemTableId + 4, "CPUF", 4) != 0))
   {
     return TRUE;
   }
@@ -523,18 +521,10 @@ AppleCpuFreqTableAdmitted (
     return FALSE;
   }
   CopyMem (&Value, Property, sizeof (Value));
-  if (Value != 0x8142) {
+  if (Value != FixedPcdGet32 (PcdAppleSocIdentifier)) {
     return FALSE;
   }
-  Property = dt_get_prop ("/chosen", "board-id", &Length);
-  if ((Property == NULL) || (Length != sizeof (Value))) {
-    return FALSE;
-  }
-  CopyMem (&Value, Property, sizeof (Value));
-  if ((Value != 0x24) && (Value != 0x26)) {
-    return FALSE;
-  }
-  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: T8142 Air manual ownership; publishing AURA8142\n"));
+  DEBUG ((DEBUG_INIT | DEBUG_INFO, "Aura CPU frequency: SoC 0x%x manual ownership; publishing AURA8142\n", Value));
   return TRUE;
 }
 
@@ -553,9 +543,8 @@ AppleMtpTableAdmitted (
     return FALSE;
   }
   if ((Table->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
-      ((CompareMem (&Table->OemTableId, "J813MTP", 8) != 0) &&
-       (CompareMem (&Table->OemTableId, "J815MTP", 8) != 0) &&
-       (CompareMem (&Table->OemTableId, "J516MTP", 8) != 0)))
+      !FixedPcdGetBool (PcdAppleMtpAcpiPolicy) ||
+      (CompareMem ((CONST CHAR8 *)&Table->OemTableId + 4, "MTP\0", 4) != 0))
   {
     return TRUE;
   }

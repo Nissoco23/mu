@@ -1,6 +1,7 @@
 #
-# Board values measured on J813. See ../J414sBoardPkg/J414sBoardPkg.dsc.inc for
-# what these are and why they live with the board.
+# Board values measured on J815 (T8142 / MacBook Air 15-inch M5, board-id 0x26).
+# See ../J414sBoardPkg/J414sBoardPkg.dsc.inc for what these are and why they
+# live with the board.
 #
 # Copyright (c) 2026 Aurora Silicon
 # SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -22,3 +23,8 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStBase|0x380700410
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieStSysBase|0x380700520
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPmgrApcieSt1SysBase|0
+
+  # J815 DSDT (AUSD/X*EN) and CPUF/MTP SSDTs participate in Aura runtime policies.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|TRUE

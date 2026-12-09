@@ -3,7 +3,7 @@
  * J813 G17 GPU device (Platform/J813BoardPkg/AcpiTables/GPU.asl).
  *
  * The SSDT is admitted only in images built with PcdAppleG17GpuProbe, on
- * chip 0x8142 / board 0x24, when every one of the six iBoot GPU regions in
+ * T8142 (chip 0x8142), when every one of the six iBoot GPU regions in
  * /arm-io/sgx is well formed and lies wholly outside UEFI system memory (so
  * Windows can never allocate it). Their base/size then replace the six
  * placeholder QWordMemory descriptors. Any doubt withholds the device.
@@ -285,10 +285,9 @@ AppleG17GpuTableAdmitted (
     return FALSE;
   }
 
-  if (!AuraDtReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142) ||
-      !AuraDtReadU32 ("/chosen", "board-id", &Value) || ((Value != 0x24) && (Value != 0x26)))
-  {
-    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: not J813/J815; %a withheld\n", Hid));
+  Value = 0;
+  if (!AuraDtReadU32 ("/chosen", "chip-id", &Value) || (Value != 0x8142)) {
+    DEBUG ((DEBUG_ERROR, "Aura G17 GPU: not T8142 (chip-id 0x%x); %a withheld\n", Value, Hid));
     return FALSE;
   }
 
