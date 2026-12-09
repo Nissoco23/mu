@@ -332,8 +332,7 @@ GpuPoolSelected (
   return (BOOLEAN)((Chosen != NULL) &&
                    GpuPoolChosenU32 (Chosen, AURA_J813_GPU_POOL_UNIFIED_MARKER, &Value) &&
                    (Value == 1) &&
-                   GpuPoolChosenU32 (Chosen, "chip-id", &Value) && (Value == 0x8142) &&
-                   GpuPoolChosenU32 (Chosen, "board-id", &Value) && (Value == 0x24));
+                   GpuPoolChosenU32 (Chosen, "chip-id", &Value) && (Value == 0x8142));
 }
 
 // iBoot's TZ carveouts, the ranges Aura unmaps from the guest's stage 2

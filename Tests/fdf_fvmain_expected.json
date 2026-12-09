@@ -517,6 +517,7 @@
     {
       "name": "shape-7",
       "platforms": [
+        "MacBookAir15M5.fdf",
         "MacBookAir2026.fdf"
       ],
       "modules": [
