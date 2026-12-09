@@ -34,6 +34,7 @@
   ANE.asl
   SENS.asl
   CPPC.asl
+  AUDIO.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec
