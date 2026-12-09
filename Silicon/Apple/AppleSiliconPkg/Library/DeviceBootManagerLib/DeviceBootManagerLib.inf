@@ -87,6 +87,9 @@
   gAppleMtpConsoleControlProtocolGuid ## CONSUMES
   gAuroraUsb4PolicyProtocolGuid     ## CONSUMES
 
+[FixedPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleRamdiskBootOnly
+
 [Pcd]
   gPcBdsPkgTokenSpaceGuid.PcdPowerAndThermalRetries
   gPcBdsPkgTokenSpaceGuid.PcdShutdownGraphicDisplayTime

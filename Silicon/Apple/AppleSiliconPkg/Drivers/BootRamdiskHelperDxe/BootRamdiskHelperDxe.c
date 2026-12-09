@@ -165,6 +165,46 @@ FindRamdiskPartitionDevicePath (
 }
 
 STATIC
+VOID
+DeleteStaleRamdiskBootOptions (
+  VOID
+  )
+{
+  EFI_BOOT_MANAGER_LOAD_OPTION  *Options;
+  UINTN                         Count;
+  UINTN                         Index;
+
+  //
+  // A RAM disk's VirtualDisk(start,end,...) node names this boot's addresses. An option
+  // carried over from an earlier boot (a persisted NVRAM store, J813 2026-12-09) cannot be
+  // expanded once the RAM disk moves, and BDS fell through to the next option. Drop every
+  // RAM-disk boot option before writing the one for this boot's address.
+  //
+  Options = EfiBootManagerGetLoadOptions (&Count, LoadOptionTypeBoot);
+  for (Index = 0; Index < Count; Index++) {
+    EFI_DEVICE_PATH_PROTOCOL  *Path = Options[Index].FilePath;
+
+    if ((Path == NULL) ||
+        (DevicePathType (Path) != MEDIA_DEVICE_PATH) ||
+        (DevicePathSubType (Path) != MEDIA_RAM_DISK_DP))
+    {
+      continue;
+    }
+
+    DEBUG ((
+      DEBUG_INFO,
+      "BootRamdiskHelperDxe: deleting earlier RAM-disk option Boot%04x: %r\n",
+      (UINT32)Options[Index].OptionNumber,
+      EfiBootManagerDeleteLoadOptionVariable (Options[Index].OptionNumber, LoadOptionTypeBoot)
+      ));
+  }
+
+  if (Options != NULL) {
+    EfiBootManagerFreeLoadOptions (Options, Count);
+  }
+}
+
+STATIC
 EFI_STATUS
 PrioritizeRamdiskBoot (
   IN EFI_DEVICE_PATH_PROTOCOL  *RamdiskDevicePath
@@ -214,6 +254,7 @@ PrioritizeRamdiskBoot (
     return Status;
   }
 
+  DeleteStaleRamdiskBootOptions ();
   Status = EfiBootManagerAddLoadOptionVariable (&LoadOption, 0);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "BootRamdiskHelperDxe: cannot add RAM WinPE boot option: %r\n", Status));
@@ -239,6 +280,14 @@ PrioritizeRamdiskBoot (
     DEBUG ((DEBUG_ERROR, "BootRamdiskHelperDxe: cannot set RAM WinPE BootNext: %r\n", Status));
   } else {
     DEBUG ((DEBUG_INFO, "BootRamdiskHelperDxe: BootNext=Boot%04x selects appended RAM WinPE\n", BootNext));
+    {
+      CHAR16  *PathText = ConvertDevicePathToText (LoadOption.FilePath, FALSE, FALSE);
+
+      DEBUG ((DEBUG_INFO, "BootRamdiskHelperDxe: Boot%04x path %s\n", BootNext, PathText));
+      if (PathText != NULL) {
+        FreePool (PathText);
+      }
+    }
   }
   EfiBootManagerFreeLoadOption (&LoadOption);
   return Status;

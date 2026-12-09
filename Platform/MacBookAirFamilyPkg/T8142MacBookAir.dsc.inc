@@ -37,6 +37,13 @@
   # Aura reserves uart0 and maps it to the secondary USB CDC endpoint.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleUartMmioEnabled|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdInitializeRamdisk|TRUE
+!ifdef NTASI_RAM_WINPE_TEST
+!if $(NTASI_RAM_WINPE_TEST) == TRUE
+  # Appended RAM WinPE test images: no ESP NVRAM writes, boot the RAM disk or nothing.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleEspNvramVolatile|TRUE
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleRamdiskBootOnly|TRUE
+!endif
+!endif
 
 [Components.common]
   $(T8142_BOARD_PKG)/AcpiTables/DeviceAcpiTables.inf

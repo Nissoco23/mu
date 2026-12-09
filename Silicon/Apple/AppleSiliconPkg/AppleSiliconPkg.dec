@@ -169,6 +169,15 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleCpuFreqAcpiPolicy|FALSE|BOOLEAN|0x0000473A
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleMtpAcpiPolicy|FALSE|BOOLEAN|0x0000473B
 
+  # Test images that boot a RAM disk appended to Mu (the route-B WinPE kit). Both default off:
+  # an installed system needs persistent NVRAM and its normal boot options.
+  #  - PcdAppleEspNvramVolatile: AppleEspNvramDxe neither restores nor writes
+  #    \EFI\Aurora\nvram_a/b.bin; variables live in RAM for this boot only.
+  #  - PcdAppleRamdiskBootOnly: BDS boots only RAM-disk boot options. No Internal Storage,
+  #    USB or PXE default options; when the RAM disk fails BDS stops in the boot manager.
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleEspNvramVolatile|FALSE|BOOLEAN|0x0000473C
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleRamdiskBootOnly|FALSE|BOOLEAN|0x0000473D
+
   # Exclusive J516c unified GPU+panel resource owner (AURA6031 / GPUF.asl):
   # build-time allow gate for /chosen/aura,windows-unified-display-v1 = 1.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleJ516cUnifiedDisplay|FALSE|BOOLEAN|0x00004790

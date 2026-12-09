@@ -51,6 +51,9 @@
 
 [FeaturePcd]
 
+[FixedPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleRamdiskBootOnly
+
 [Pcd]
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile
   gPcBdsPkgTokenSpaceGuid.PcdShellFile

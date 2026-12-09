@@ -1066,6 +1066,65 @@ AuroraFlushPersistentNvramToEsp (
   }
 }
 
+/**
+  RAM-disk test images (PcdAppleRamdiskBootOnly): BootOrder lists only boot options whose device
+  path starts at a RAM disk, the appended WinPE that BootRamdiskHelperDxe registered this boot.
+  When it fails, BDS has nothing else to try and stops in the boot manager instead of booting
+  Internal Storage, USB or PXE.
+**/
+STATIC
+VOID
+AuroraRestrictBootOrderToRamdisk (
+  VOID
+  )
+{
+  EFI_BOOT_MANAGER_LOAD_OPTION  *Options;
+  UINTN                         Count;
+  UINTN                         Index;
+  UINT16                        *Order;
+  UINTN                         Kept;
+  EFI_STATUS                    Status;
+
+  Options = EfiBootManagerGetLoadOptions (&Count, LoadOptionTypeBoot);
+  Order   = (Count > 0) ? AllocateZeroPool (Count * sizeof (UINT16)) : NULL;
+  Kept    = 0;
+  for (Index = 0; (Order != NULL) && (Index < Count); Index++) {
+    EFI_DEVICE_PATH_PROTOCOL  *Path = Options[Index].FilePath;
+
+    if ((Path != NULL) &&
+        (DevicePathType (Path) == MEDIA_DEVICE_PATH) &&
+        (DevicePathSubType (Path) == MEDIA_RAM_DISK_DP) &&
+        ((Options[Index].Attributes & LOAD_OPTION_ACTIVE) != 0))
+    {
+      Order[Kept++] = (UINT16)Options[Index].OptionNumber;
+    }
+  }
+
+  Status = gRT->SetVariable (
+                  L"BootOrder",
+                  &gEfiGlobalVariableGuid,
+                  EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS |
+                  EFI_VARIABLE_NON_VOLATILE,
+                  Kept * sizeof (UINT16),
+                  Order
+                  );
+  DEBUG ((
+    DEBUG_INFO,
+    "%a: RAM-disk-only build: BootOrder has %u RAM-disk option(s)%a (%r)\n",
+    __FUNCTION__,
+    (UINT32)Kept,
+    (Kept > 0) ? "" : "; nothing to boot",
+    Status
+    ));
+  if (Order != NULL) {
+    FreePool (Order);
+  }
+
+  if (Options != NULL) {
+    EfiBootManagerFreeLoadOptions (Options, Count);
+  }
+}
+
 EFI_HANDLE
 EFIAPI
 DeviceBootManagerBeforeConsole (
@@ -1141,6 +1200,10 @@ DeviceBootManagerBeforeConsole (
   }
 
   MsBootOptionsLibRegisterDefaultBootOptions ();
+  if (FixedPcdGetBool (PcdAppleRamdiskBootOnly)) {
+    AuroraRestrictBootOrderToRamdisk ();
+  }
+
   *PlatformConsoles = GetPlatformConsoleList ();
 
   return GetPlatformPreferredConsole (DevicePath);

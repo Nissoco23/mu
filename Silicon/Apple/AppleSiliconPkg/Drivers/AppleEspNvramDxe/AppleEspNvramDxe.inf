@@ -34,8 +34,13 @@
   UefiDriverEntryPoint
   UefiLib
   UefiRuntimeServicesTableLib
+  PcdLib
+
+[FixedPcd]
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleEspNvramVolatile
 
 [Guids]
+  gEfiGlobalVariableGuid
   gEfiEventBeforeExitBootServicesGuid
   gEfiEventExitBootServicesGuid
   gEfiEventReadyToBootGuid

@@ -71,6 +71,8 @@ if test "$profile" = internal-storage-windows-n1-gpu-disp; then
     j813_unified=TRUE
 fi
 ans_acpi=${ans_acpi:-FALSE}
+# Appended RAM WinPE test image: volatile ESP NVRAM and RAM-disk-only boot (default off).
+ram_winpe_test=${NTASI_RAM_WINPE_TEST:-FALSE}
 if test "$ans" = true; then
     ans_enable=TRUE
     ans_dxe=TRUE
@@ -181,6 +183,7 @@ if ! "$venv/bin/stuart_build" -c "$platform_build" TOOL_CHAIN_TAG=CLANGPDB TARGE
     "BLD_*_NTASI_J813_DISPLAY_DEVICE=$j813_disp" \
     "BLD_*_NTASI_J813_UNIFIED_DISPLAY=$j813_unified" \
     "BLD_*_NTASI_AURA_WINDOWS=$aura_windows" \
+    "BLD_*_NTASI_RAM_WINPE_TEST=$ram_winpe_test" \
     ${debug_print_level:+"BLD_*_NTASI_DEBUG_PRINT_ERROR_LEVEL=$debug_print_level"} \
     "BLD_*_MTP_HID_BUILD=$mtp_hid_build" >> "$log" 2>&1; then
     # Homebrew llvm-rc parses an absolute POSIX input path beginning with '/' as
@@ -205,6 +208,7 @@ if ! "$venv/bin/stuart_build" -c "$platform_build" TOOL_CHAIN_TAG=CLANGPDB TARGE
             "BLD_*_NTASI_J813_DISPLAY_DEVICE=$j813_disp" \
             "BLD_*_NTASI_J813_UNIFIED_DISPLAY=$j813_unified" \
             "BLD_*_NTASI_AURA_WINDOWS=$aura_windows" \
+            "BLD_*_NTASI_RAM_WINPE_TEST=$ram_winpe_test" \
             ${debug_print_level:+"BLD_*_NTASI_DEBUG_PRINT_ERROR_LEVEL=$debug_print_level"} \
             "BLD_*_MTP_HID_BUILD=$mtp_hid_build" >> "$log" 2>&1 || {
             tail -80 "$log" >&2
@@ -227,14 +231,14 @@ test -z "$(git -C "$source_root" status --porcelain=v1 --untracked-files=no --ig
 manifest=$artifact_dir/manifest.json
 "$venv/bin/python" - "$manifest" "$commit" "$clean" "$profile" "$size" "$digest" \
     "$ans_enable" "$ans_dxe" "$ans_block_io" "$ans_preserve" "$ans_acpi" "$n1_bus" "$g17_gpu" "$j813_disp" \
-    "$debug_print_level" "$j813_unified" <<'PY'
+    "$debug_print_level" "$j813_unified" "$ram_winpe_test" <<'PY'
 import json
 import pathlib
 import sys
 
 (path, commit, clean, profile, size, digest, ans, ans_dxe, ans_block_io,
  ans_preserve, ans_acpi, n1_bus, g17_gpu, j813_disp, debug_print_level,
- j813_unified) = sys.argv[1:]
+ j813_unified, ram_winpe_test) = sys.argv[1:]
 enabled = lambda value: value == "TRUE"
 record = {
     "schema": "aurora.j813.mu-profile.v1",
@@ -290,6 +294,9 @@ record = {
         "sha256": digest,
     },
 }
+record["build"]["defines"] = {"NTASI_RAM_WINPE_TEST": enabled(ram_winpe_test)}
+record["build"]["pcds"]["PcdAppleEspNvramVolatile"] = enabled(ram_winpe_test)
+record["build"]["pcds"]["PcdAppleRamdiskBootOnly"] = enabled(ram_winpe_test)
 if debug_print_level:
     record["build"]["pcds"]["PcdDebugPrintErrorLevel"] = debug_print_level
 pathlib.Path(path).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

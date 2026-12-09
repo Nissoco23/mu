@@ -521,6 +521,13 @@ MsBootOptionsLibRegisterDefaultBootOptions (
   UINTN       SddBootOption;
   UINTN       UsbBootOption;
 
+  if (FixedPcdGetBool (PcdAppleRamdiskBootOnly)) {
+    // RAM-disk test image: never offer Internal Storage, USB or PXE (they booted the Aurora
+    // ESP's GRUB under the Windows resident when the RAM disk failed, J813 2026-12-09).
+    DEBUG ((DEBUG_INFO, "%a: RAM-disk-only build: no Internal Storage/USB/PXE options\n", __FUNCTION__));
+    return;
+  }
+
   // Internal storage is the normal J414s Windows target. Keep USB available
   // as an explicit boot option, but do not probe it before ANS: the USB-first
   // policy can leave the external controller in a different state before the
@@ -553,6 +560,11 @@ MsBootOptionsLibGetDefaultOptions (
   EFI_BOOT_MANAGER_LOAD_OPTION  *Option;
   EFI_STATUS                    Status;
   EFI_STATUS                    Status2;
+
+  if (FixedPcdGetBool (PcdAppleRamdiskBootOnly)) {
+    *OptionCount = 0;
+    return NULL;
+  }
 
   Option = (EFI_BOOT_MANAGER_LOAD_OPTION *)AllocateZeroPool (sizeof (EFI_BOOT_MANAGER_LOAD_OPTION) * LocalOptionCount);
   ASSERT (Option != NULL);

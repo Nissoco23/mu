@@ -23,12 +23,14 @@
 
 #include <Guid/EventGroup.h>
 #include <Guid/FileInfo.h>
+#include <Guid/GlobalVariable.h>
 #include <Guid/Gpt.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiDriverEntryPoint.h>
 #include <Library/UefiLib.h>
@@ -516,6 +518,73 @@ WriteEspFileAtomicSlot (
   return Status;
 }
 
+/*
+ * Variables that describe only this boot and must never cross a reset through the ESP store:
+ * BootNext, and Boot#### options whose device path starts at a RAM disk. A RAM disk's
+ * VirtualDisk(start,end,...) node names this boot's addresses; restored on a later boot it
+ * overwrote the option BootRamdiskHelperDxe had just written with the current address, BDS
+ * could not expand it, and fell through to Internal Storage (J813 route B, 2026-12-09).
+ */
+STATIC
+BOOLEAN
+IsPerBootVariable (
+  IN CONST CHAR16    *Name,
+  IN CONST EFI_GUID  *Guid,
+  IN CONST UINT8     *Data,
+  IN UINTN           DataSize
+  )
+{
+  UINTN                           Offset;
+  UINT16                          PathLength;
+  CONST EFI_DEVICE_PATH_PROTOCOL  *Node;
+  UINTN                           Index;
+
+  if (!CompareGuid (Guid, &gEfiGlobalVariableGuid)) {
+    return FALSE;
+  }
+
+  if (StrCmp (Name, L"BootNext") == 0) {
+    return TRUE;
+  }
+
+  if ((StrLen (Name) != 8) || (StrnCmp (Name, L"Boot", 4) != 0)) {
+    return FALSE;
+  }
+
+  for (Index = 4; Index < 8; Index++) {
+    if (!(((Name[Index] >= L'0') && (Name[Index] <= L'9')) ||
+          ((Name[Index] >= L'A') && (Name[Index] <= L'F')) ||
+          ((Name[Index] >= L'a') && (Name[Index] <= L'f'))))
+    {
+      return FALSE;
+    }
+  }
+
+  // EFI_LOAD_OPTION: UINT32 Attributes, UINT16 FilePathListLength, CHAR16 Description[], path.
+  if ((Data == NULL) || (DataSize < sizeof (UINT32) + sizeof (UINT16) + sizeof (CHAR16))) {
+    return FALSE;
+  }
+
+  PathLength = ReadUnaligned16 ((CONST UINT16 *)(Data + sizeof (UINT32)));
+  Offset     = sizeof (UINT32) + sizeof (UINT16);
+  while (Offset + sizeof (CHAR16) <= DataSize) {
+    CHAR16  Ch = ReadUnaligned16 ((CONST UINT16 *)(Data + Offset));
+    Offset += sizeof (CHAR16);
+    if (Ch == L'\0') {
+      break;
+    }
+  }
+
+  if ((PathLength < sizeof (EFI_DEVICE_PATH_PROTOCOL)) ||
+      (Offset + sizeof (EFI_DEVICE_PATH_PROTOCOL) > DataSize))
+  {
+    return FALSE;
+  }
+
+  Node = (CONST EFI_DEVICE_PATH_PROTOCOL *)(Data + Offset);
+  return (Node->Type == MEDIA_DEVICE_PATH) && (Node->SubType == MEDIA_RAM_DISK_DP);
+}
+
 STATIC
 BOOLEAN
 RestoreOneEntryCb (
@@ -542,6 +611,12 @@ RestoreOneEntryCb (
   if (CompareGuid (&VendorGuid, &gEfiGlobalVariableGuid) &&
       ((StrCmp (NameBuf, L"Boot00FE") == 0) || (StrCmp (NameBuf, L"BootNext") == 0)))
   {
+    Restore->Skipped++;
+    return TRUE;
+  }
+
+  if (IsPerBootVariable (NameBuf, &VendorGuid, Entry->Data, Entry->DataSize)) {
+    DEBUG ((DEBUG_INFO, "AppleEspNvram: not restoring per-boot variable %s\n", NameBuf));
     Restore->Skipped++;
     return TRUE;
   }
@@ -599,6 +674,13 @@ AppleEspNvramLoad (
   }
 
   if (mLoaded) {
+    return EFI_SUCCESS;
+  }
+
+  if (FixedPcdGetBool (PcdAppleEspNvramVolatile)) {
+    // No volume is bound, so every Flush() is refused as well: nothing is read or written.
+    mLoaded = TRUE;
+    DEBUG ((DEBUG_INFO, "AppleEspNvram: volatile build (PcdAppleEspNvramVolatile): ESP store not read or written\n"));
     return EFI_SUCCESS;
   }
 
@@ -811,6 +893,10 @@ CollectNonVolatileVariables (
       continue;
     }
 
+    if (IsPerBootVariable (NameBuf, &VendorGuid, DataBuf, DataSize)) {
+      continue;
+    }
+
     if (Count >= APPLE_ESP_NVRAM_MAX_ENTRIES) {
       DEBUG ((DEBUG_WARN, "AppleEspNvram: reached max persisted variable count (%u)\n", APPLE_ESP_NVRAM_MAX_ENTRIES));
       break;
@@ -880,6 +966,10 @@ AppleEspNvramFlush (
   (VOID)This;
   if (WroteToEsp != NULL) {
     *WroteToEsp = FALSE;
+  }
+
+  if (FixedPcdGetBool (PcdAppleEspNvramVolatile)) {
+    return EFI_SUCCESS;
   }
 
   if (mExitedBootServices || mFlushing || (gRT == NULL)) {
