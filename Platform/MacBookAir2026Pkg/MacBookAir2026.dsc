@@ -32,6 +32,9 @@
   DEFINE NTASI_J813_DISPLAY_DEVICE    = FALSE
   DEFINE NTASI_J813_UNIFIED_DISPLAY   = FALSE
   DEFINE NTASI_J813_GPU_LOCAL_POOL    = FALSE
+  # ACPI CPPC v3 _CPC (SSDT J813CPPC) for Windows DVFS; needs an aura built with WINDOWS_CPPC=1,
+  # and is published only when that aura sets /chosen/aura,windows-cppc-v1.
+  DEFINE NTASI_J813_CPPC              = FALSE
   DEFINE MTP_HID_BUILD                = TRUE
   DEFINE NTASI_PLATFORM_BOOT_TIMEOUT  = 0
   DEFINE NTASI_DEBUG_PRINT_ERROR_LEVEL = 0xFFFFEF4F
@@ -60,4 +63,8 @@
   # their own line: with two set, only the last would reach the tables.
   #
   DEFINE J813_ASL_BASE = -DNTASI_J813_ASL=1
-  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J813_ASL_BASE)
+  DEFINE J813_ASL_CPPC = -DNTASI_J813_ASL=1
+!if $(NTASI_J813_CPPC) == TRUE
+  DEFINE J813_ASL_CPPC = -DNTASI_J813_CPPC=1
+!endif
+  GCC:*_*_AARCH64_ASLPP_FLAGS = $(J813_ASL_BASE) $(J813_ASL_CPPC)
