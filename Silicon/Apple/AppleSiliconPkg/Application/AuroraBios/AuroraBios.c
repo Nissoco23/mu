@@ -40,7 +40,10 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
+#include <Protocol/PciIo.h>
 #include <Protocol/PxeBaseCode.h>
+#include <IndustryStandard/Pci.h>
+#include <IndustryStandard/PciExpress40.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/SimpleNetwork.h>
 #include <Protocol/SimplePointer.h>
@@ -430,8 +433,9 @@ SaveBiosConfig (
                &UefiTimeoutSec
                );
 
-  // Apply SerialDebugLevel live across all DXE modules
+  // Apply SerialDebugLevel and dynamic PCIe Resizable BAR PCD live across DXE
   SetDebugPrintErrorLevel (AuroraBiosDebugLevelToMask (Host->State.Config.SerialDebugLevel));
+  (VOID)PcdSetBoolS (PcdPcieResizableBarSupport, Host->State.Config.PcieResizableBar != 0u);
 
   EspSt = SaveConfigToEsp (&Host->State.Config);
   Host->State.Info.EspWritable = !EFI_ERROR (EspSt);
@@ -441,9 +445,11 @@ SaveBiosConfig (
   Host->ConfigPersistedFound = TRUE;
   DEBUG ((
     DEBUG_ERROR,
-    "[AURORA SETUP] Saved config v%u: Theme=%u Virt=%u ArmOrder=%u ArmPath=%a CsmOrder=%u Scale=%u Dbg=%u Pool=%u Scanout=%u Perf=%u Fast=%u Splash=%u UsbBoot=%u EspSt=%r\r\n",
+    "[AURORA SETUP] Saved config v%u: Theme=%u ReBAR=%u TbtIommu=%u Virt=%u ArmOrder=%u ArmPath=%a CsmOrder=%u Scale=%u Dbg=%u Pool=%u Scanout=%u Perf=%u Fast=%u Splash=%u UsbBoot=%u EspSt=%r\r\n",
     Host->State.Config.Version,
     Host->State.Config.UiTheme,
+    Host->State.Config.PcieResizableBar,
+    Host->State.Config.TbtIommuMode,
     Host->State.Config.VirtualizationEnable,
     Host->State.Config.ArmBootDeviceOrder,
     Host->State.Config.ArmPreferredBootPath[0] != '\0' ? Host->State.Config.ArmPreferredBootPath : "<auto>",
@@ -1349,6 +1355,107 @@ PopulateTelemetryAndBootOptions (
     AsciiStrCpyS (Host->State.Info.DisplayPanelName, sizeof (Host->State.Info.DisplayPanelName), "DCP Retina 60Hz");
     Host->State.Info.GpuPoolActive = PcdGetBool (PcdAppleJ813GpuLocalPool);
     Host->State.Info.GpuPoolMiB    = Host->State.Info.GpuPoolActive ? 512u : 0u;
+  }
+
+  // Discover Thunderbolt PCIe tunnel ports (apciec0..3) and their 64-bit BAR windows from ADT
+  {
+    UINT32  P;
+    Host->State.Info.TbtPortCount = 0u;
+    Host->State.Info.TbtMmio64MiB = 0u;
+    for (P = 0u; P < 4u; P++) {
+      CHAR8         NodeName[16];
+      dt_node_t     *Node;
+      UINTN         RangesLen = 0;
+      CONST UINT32  *Ranges;
+      AsciiSPrint (NodeName, sizeof (NodeName), "apciec%u", P);
+      Node = dt_get (NodeName);
+      if (Node == NULL) {
+        continue;
+      }
+      Host->State.Info.TbtPortCount++;
+      Ranges = (CONST UINT32 *)dt_node_prop (Node, "ranges", &RangesLen);
+      if ((Ranges != NULL) && (RangesLen >= 28u)) {
+        UINTN  Count = RangesLen / 28u;
+        UINTN  Idx;
+        for (Idx = 0; Idx < Count; Idx++) {
+          UINT32  Flags = Ranges[Idx * 7u + 0u];
+          UINT32  Space = (Flags >> 24) & 0x03u;
+          UINT64  Sz    = (UINT64)Ranges[Idx * 7u + 5u] | ((UINT64)Ranges[Idx * 7u + 6u] << 32);
+          if ((Space == 3u) && ((Sz >> 20) > Host->State.Info.TbtMmio64MiB)) {
+            Host->State.Info.TbtMmio64MiB = Sz >> 20;
+          }
+        }
+      }
+    }
+  }
+
+  // Probe live UEFI PCIe hierarchy for any external GPU (Class 0x03) and Resizable BAR (Cap 0x0015)
+  {
+    EFI_HANDLE  *PciHandles = NULL;
+    UINTN       PciCount    = 0;
+    UINTN       Idx;
+    AsciiStrCpyS (Host->State.Info.ExternalGpuName, sizeof (Host->State.Info.ExternalGpuName), "None Connected");
+    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiPciIoProtocolGuid, NULL, &PciCount, &PciHandles)) &&
+        (PciHandles != NULL))
+    {
+      for (Idx = 0; Idx < PciCount; Idx++) {
+        EFI_PCI_IO_PROTOCOL  *PciIo = NULL;
+        UINT32               IdReg  = 0;
+        UINT32               ClsReg = 0;
+        if (EFI_ERROR (gBS->HandleProtocol (PciHandles[Idx], &gEfiPciIoProtocolGuid, (VOID **)&PciIo)) ||
+            (PciIo == NULL))
+        {
+          continue;
+        }
+        if (EFI_ERROR (PciIo->Pci.Read (PciIo, EfiPciIoWidthUint32, 0x00u, 1u, &IdReg)) ||
+            EFI_ERROR (PciIo->Pci.Read (PciIo, EfiPciIoWidthUint32, 0x08u, 1u, &ClsReg)))
+        {
+          continue;
+        }
+        if (((ClsReg >> 24) & 0xFFu) == 0x03u) {
+          UINT16       Vid    = (UINT16)(IdReg & 0xFFFFu);
+          UINT16       Did    = (UINT16)((IdReg >> 16) & 0xFFFFu);
+          CONST CHAR8  *Brand = (Vid == 0x1002u) ? "AMD Radeon" :
+                                (Vid == 0x10DEu) ? "NVIDIA GPU" :
+                                (Vid == 0x8086u) ? "Intel Arc"  : "PCIe eGPU";
+          UINT32       CapOff = 0x100u;
+          UINT32       Steps  = 0u;
+          Host->State.Info.ExternalGpuFound = TRUE;
+          AsciiSPrint (
+            Host->State.Info.ExternalGpuName,
+            sizeof (Host->State.Info.ExternalGpuName),
+            "%a (%04X:%04X)",
+            Brand,
+            Vid,
+            Did
+            );
+          while ((CapOff >= 0x100u) && (CapOff <= 0xFFCu) && (Steps < 48u)) {
+            UINT32  Hdr = 0;
+            if (EFI_ERROR (PciIo->Pci.Read (PciIo, EfiPciIoWidthUint32, CapOff, 1u, &Hdr)) ||
+                (Hdr == 0u) || (Hdr == 0xFFFFFFFFu))
+            {
+              break;
+            }
+            if ((Hdr & 0xFFFFu) == PCI_EXPRESS_EXTENDED_CAPABILITY_RESIZABLE_BAR_ID) {
+              UINT32  Ctrl = 0;
+              Host->State.Info.ExternalGpuRebarSupported = TRUE;
+              if (!EFI_ERROR (PciIo->Pci.Read (PciIo, EfiPciIoWidthUint32, CapOff + 8u, 1u, &Ctrl))) {
+                UINT32  BarSizeCode = (Ctrl >> 8) & 0x1Fu;
+                if (BarSizeCode < 20u) {
+                  Host->State.Info.ExternalGpuRebarMiB    = 1u << BarSizeCode;
+                  Host->State.Info.ExternalGpuRebarActive = (BarSizeCode >= 9u);  // >= 512 MiB
+                }
+              }
+              break;
+            }
+            CapOff = (Hdr >> 20) & 0xFFCu;
+            Steps++;
+          }
+          break;
+        }
+      }
+      FreePool (PciHandles);
+    }
   }
 
   {

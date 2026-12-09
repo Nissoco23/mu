@@ -69,6 +69,7 @@
   gEfiBlockIoProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gEfiLoadedImageProtocolGuid
+  gEfiPciIoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiSimplePointerProtocolGuid
   gEfiSimpleTextInputExProtocolGuid
@@ -89,4 +90,5 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
+  gEfiMdeModulePkgTokenSpaceGuid.PcdPcieResizableBarSupport
   gPcBdsPkgTokenSpaceGuid.PcdShellFile

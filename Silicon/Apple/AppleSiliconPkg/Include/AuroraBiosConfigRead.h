@@ -88,7 +88,9 @@ AuroraBiosConfigValidateStruct (
       (Cfg->CsmAudioEnable > 1u) ||
       (Cfg->CsmUsbEnable > 1u) ||
       (Cfg->ArmBootDeviceOrder > AURORA_ARM_BOOT_PXE) ||
-      (Cfg->UiTheme >= AURORA_THEME_COUNT))
+      (Cfg->UiTheme >= AURORA_THEME_COUNT) ||
+      (Cfg->PcieResizableBar > 1u) ||
+      (Cfg->TbtIommuMode >= AURORA_TBT_IOMMU_COUNT))
   {
     return FALSE;
   }

@@ -117,6 +117,8 @@
 [PcdsDynamicDefault.common]
   #color bar default settings
   gMsCorePkgTokenSpaceGuid.PcdDeviceStateBitmask|0x0000001F
+  # Dynamically controlled from AuroraBios (AURORA_BIOS_CONFIG.PcieResizableBar) before PCIe enumeration
+  gEfiMdeModulePkgTokenSpaceGuid.PcdPcieResizableBarSupport|TRUE
 
 [PcdsFeatureFlag.AARCH64]
   #

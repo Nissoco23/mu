@@ -339,6 +339,8 @@ enum {
   CTRL_SET_CSM_AUDIO,
   CTRL_SET_CSM_USB,
   CTRL_SET_UI_THEME,
+  CTRL_SET_TBT_IOMMU,
+  CTRL_SET_PCIE_REBAR,
 
   // Action Buttons
   CTRL_BTN_BOOT_UP = 200,
@@ -576,6 +578,8 @@ AuroraBiosConfigSetDefaults (
   Cfg->ArmPreferredBootPath[0]  = '\0';
   Cfg->ArmPreferredBootLabel[0] = '\0';
   Cfg->UiTheme                  = AURORA_THEME_AURORA;
+  Cfg->PcieResizableBar         = 1u;
+  Cfg->TbtIommuMode             = AURORA_TBT_IOMMU_IDENTITY;
   AuroraBiosConfigFinalize (Cfg);
 }
 
@@ -634,7 +638,9 @@ AuroraBiosConfigValidate (
       Cfg->CsmAudioEnable > 1u ||
       Cfg->CsmUsbEnable > 1u ||
       Cfg->ArmBootDeviceOrder > AURORA_ARM_BOOT_PXE ||
-      Cfg->UiTheme >= AURORA_THEME_COUNT) {
+      Cfg->UiTheme >= AURORA_THEME_COUNT ||
+      Cfg->PcieResizableBar > 1u ||
+      Cfg->TbtIommuMode >= AURORA_TBT_IOMMU_COUNT) {
     return FALSE;
   }
   return TRUE;
@@ -680,6 +686,8 @@ AuroraBiosCountModified (
   if (BiosStrDiff (A->ArmPreferredBootPath, B->ArmPreferredBootPath, sizeof (A->ArmPreferredBootPath))) Count++;
   if (BiosStrDiff (A->ArmPreferredBootLabel, B->ArmPreferredBootLabel, sizeof (A->ArmPreferredBootLabel))) Count++;
   if (A->UiTheme != B->UiTheme)                           Count++;
+  if (A->PcieResizableBar != B->PcieResizableBar)         Count++;
+  if (A->TbtIommuMode != B->TbtIommuMode)                 Count++;
   if (State->BootOrderDirty)                          Count++;
   return Count;
 }
@@ -817,6 +825,7 @@ AuroraBiosStateInit (
   BiosStrCpy (State->Info.DisplayPanelName, sizeof (State->Info.DisplayPanelName), "DCP Retina");
   BiosStrCpy (State->Info.FirmwareVersion, sizeof (State->Info.FirmwareVersion), "Aurora Mu 2026");
   BiosStrCpy (State->Info.MtpFwSource, sizeof (State->Info.MtpFwSource), "NONE");
+  BiosStrCpy (State->Info.ExternalGpuName, sizeof (State->Info.ExternalGpuName), "None Connected");
 
   State->Mode           = AURORA_MODE_EASY;
   State->ActiveTab      = AURORA_TAB_TWEAKER;
@@ -991,19 +1000,23 @@ AuroraBiosBuildLayout (
         break;
 
       case AURORA_TAB_SETTINGS: {
-        INT32  SetRowY = 162;
-        INT32  SetStep = 38;
-        INT32  CsmGrpY = SetRowY + 5 * SetStep + 40;  // 392: divider + "CSM Guest Peripherals & Networking"
+        INT32  SetRowY = 158;
+        INT32  SetStep = 33;
+        INT32  SetRowH = 28;
+        INT32  TbtGrpY = SetRowY + 5 * SetStep + 33;  // 356: divider + "Thunderbolt / PCIe eGPU (IOMMU & ReBAR)"
+        INT32  CsmGrpY = TbtGrpY + 2 * SetStep + 33;  // 455: divider + "CSM Guest Peripherals & Networking"
         INT32  BtnY    = H - 102;
-        AddCtrl (State, PaneX + 12, SetRowY + 0 * SetStep, PaneW - 24, 32, AURORA_CTRL_CHOICE, CTRL_SET_SERIAL_DEBUG, 0);
-        AddCtrl (State, PaneX + 12, SetRowY + 1 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_USB_AUTO, 0);
-        AddCtrl (State, PaneX + 12, SetRowY + 2 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_EXT_USB_BOOT, 0);
-        AddCtrl (State, PaneX + 12, SetRowY + 3 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_FAST_BOOT, 0);
-        AddCtrl (State, PaneX + 12, SetRowY + 4 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_ENTER_ONCE, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 0 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_NIC, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 1 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_PXE, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 2 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_AUDIO, 0);
-        AddCtrl (State, PaneX + 12, CsmGrpY + 3 * SetStep, PaneW - 24, 32, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_USB, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_CHOICE, CTRL_SET_SERIAL_DEBUG, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_USB_AUTO, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 2 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_EXT_USB_BOOT, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 3 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_FAST_BOOT, 0);
+        AddCtrl (State, PaneX + 12, SetRowY + 4 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_ENTER_ONCE, 0);
+        AddCtrl (State, PaneX + 12, TbtGrpY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_CHOICE, CTRL_SET_TBT_IOMMU, 0);
+        AddCtrl (State, PaneX + 12, TbtGrpY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_PCIE_REBAR, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 0 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_NIC, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 1 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_PXE, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 2 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_AUDIO, 0);
+        AddCtrl (State, PaneX + 12, CsmGrpY + 3 * SetStep, PaneW - 24, SetRowH, AURORA_CTRL_TOGGLE, CTRL_SET_CSM_USB, 0);
         AddCtrl (State, PaneX + 12, BtnY, 280, 34, AURORA_CTRL_BUTTON, CTRL_BTN_SCAN_USB, 0);
         AddCtrl (State, PaneX + 308, BtnY, 280, 34, AURORA_CTRL_BUTTON, CTRL_BTN_LOAD_DEFAULTS, 0);
         break;
@@ -1455,6 +1468,31 @@ ActivateControl (
       return;
     }
 
+    case CTRL_SET_TBT_IOMMU: {
+      UINT32  Step = (Dir < 0) ? (AURORA_TBT_IOMMU_COUNT - 1u) : 1u;
+      State->Config.TbtIommuMode = (UINT8)((State->Config.TbtIommuMode + Step) % AURORA_TBT_IOMMU_COUNT);
+      AuroraBiosSetStatus (
+        State,
+        (State->Config.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY) ? "Thunderbolt IOMMU: 4-level DART Identity Map (eGPU ready)" :
+        (State->Config.TbtIommuMode == AURORA_TBT_IOMMU_STRICT)   ? "Thunderbolt IOMMU: Strict DART page tables + fault trap" :
+        (State->Config.TbtIommuMode == AURORA_TBT_IOMMU_BYPASS)   ? "Thunderbolt IOMMU: Hardware Bypass (Identity fallback on M5)" :
+                                                                    "Thunderbolt IOMMU: Disabled (PCIe DMA blocked)",
+        T->AccentHi
+        );
+      return;
+    }
+
+    case CTRL_SET_PCIE_REBAR:
+      State->Config.PcieResizableBar = (State->Config.PcieResizableBar == 0u) ? 1u : 0u;
+      AuroraBiosSetStatus (
+        State,
+        State->Config.PcieResizableBar
+          ? "PCIe Resizable BAR enabled (up to 8 GiB aperture per Thunderbolt port)"
+          : "PCIe Resizable BAR disabled (standard 256 MiB GPU BAR)",
+        T->AccentHi
+        );
+      return;
+
     case CTRL_BTN_LAUNCH_CSM:
       AuroraBiosConfigFinalize (&State->Config);
       State->PendingAction = AURORA_ACTION_LAUNCH_CSM;
@@ -1610,7 +1648,8 @@ AuroraBiosHandleKey (
 
     case AURORA_KEY_ESC:
       if (State->Mode == AURORA_MODE_ADVANCED && State->ActiveTab != AURORA_TAB_EXIT) {
-        State->ActiveTab = AURORA_TAB_EXIT;
+        State->ActiveTab      = AURORA_TAB_EXIT;
+        State->FocusedCtrlIdx = 13;
         AuroraBiosBuildLayout (State);
         MarkFullDirty (State);
       } else {
@@ -1647,7 +1686,8 @@ AuroraBiosHandleKey (
 
     case AURORA_KEY_LEFT:
       if (State->Mode == AURORA_MODE_ADVANCED &&
-          (State->FocusedCtrlIdx < 13 || State->Controls[State->FocusedCtrlIdx].Kind == AURORA_CTRL_TAB)) {
+          (State->FocusedCtrlIdx < 13 || State->FocusedCtrlIdx >= State->ControlCount ||
+           State->Controls[State->FocusedCtrlIdx].Kind == AURORA_CTRL_TAB)) {
         State->ActiveTab = (AURORA_BIOS_TAB)((State->ActiveTab + AURORA_TAB_COUNT - 1) % AURORA_TAB_COUNT);
         AuroraBiosBuildLayout (State);
         MarkFullDirty (State);
@@ -1665,7 +1705,8 @@ AuroraBiosHandleKey (
 
     case AURORA_KEY_RIGHT:
       if (State->Mode == AURORA_MODE_ADVANCED &&
-          (State->FocusedCtrlIdx < 13 || State->Controls[State->FocusedCtrlIdx].Kind == AURORA_CTRL_TAB)) {
+          (State->FocusedCtrlIdx < 13 || State->FocusedCtrlIdx >= State->ControlCount ||
+           State->Controls[State->FocusedCtrlIdx].Kind == AURORA_CTRL_TAB)) {
         State->ActiveTab = (AURORA_BIOS_TAB)((State->ActiveTab + 1) % AURORA_TAB_COUNT);
         AuroraBiosBuildLayout (State);
         MarkFullDirty (State);
@@ -2539,6 +2580,8 @@ GetControlLabel (
     case CTRL_SET_CSM_AUDIO:      return "Audio (HDA + SB16)";
     case CTRL_SET_CSM_USB:        return "USB (xHCI + UHCI)";
     case CTRL_SET_UI_THEME:       return "BIOS Theme";
+    case CTRL_SET_TBT_IOMMU:      return "Thunderbolt IOMMU";
+    case CTRL_SET_PCIE_REBAR:     return "PCIe Resizable BAR";
     default:                      return "";
   }
 }
@@ -2682,6 +2725,16 @@ GetControlValueStr (
     case CTRL_SET_UI_THEME:
       BiosStrCpy (Out, OutSize, mAuroraThemes[(C->UiTheme < AURORA_THEME_COUNT) ? C->UiTheme : AURORA_THEME_AURORA].Name);
       return;
+    case CTRL_SET_TBT_IOMMU: {
+      static const char  *Modes[AURORA_TBT_IOMMU_COUNT] = {
+        "DART Identity", "Strict (Fault)", "Bypass (Legacy)", "Disabled"
+      };
+      BiosStrCpy (Out, OutSize, Modes[(C->TbtIommuMode < AURORA_TBT_IOMMU_COUNT) ? C->TbtIommuMode : 0u]);
+      return;
+    }
+    case CTRL_SET_PCIE_REBAR:
+      BiosStrCpy (Out, OutSize, C->PcieResizableBar ? "Enabled" : "Disabled");
+      return;
     default:
       Out[0] = '\0';
       return;
@@ -2710,6 +2763,7 @@ GetControlToggleBool (
     case CTRL_SET_CSM_PXE:        return State->Config.CsmPxeEnable != 0u;
     case CTRL_SET_CSM_AUDIO:      return State->Config.CsmAudioEnable != 0u;
     case CTRL_SET_CSM_USB:        return State->Config.CsmUsbEnable != 0u;
+    case CTRL_SET_PCIE_REBAR:     return State->Config.PcieResizableBar != 0u;
     default:                      return FALSE;
   }
 }
@@ -2778,6 +2832,10 @@ GetItemHelpText (
       return "Enable xHCI (USB 3.0) + UHCI (USB 1.1) host controllers for x86/x64 CSM guests.";
     case CTRL_SET_UI_THEME:
       return "Switch Aurora UEFI Setup color theme immediately: Aurora (logo cobalt sapphire & sunrise gold) or Classic Orange.";
+    case CTRL_SET_TBT_IOMMU:
+      return "Configure Apple DART IOMMU for Thunderbolt/USB4 PCIe (apciec): DART Identity (4-level 1:1 DRAM map for stock eGPU drivers), Strict (fault-trapped translation), Bypass (legacy hardware bypass with identity fallback), or Disabled (block PCIe DMA).";
+    case CTRL_SET_PCIE_REBAR:
+      return "Enable PCIe Resizable BAR (Cap 0x0015) for UEFI PciBusDxe and Thunderbolt/USB4 eGPUs (negotiates up to the full 8 GiB 64-bit BAR window per port on Apple Silicon).";
     case CTRL_BTN_LAUNCH_CSM:
       return "Save settings and immediately launch Aurora CSM to boot the selected x86/x64 media (ISO, USB, HDD, or PXE).";
     case CTRL_BTN_SAVE_EXIT:
@@ -3462,9 +3520,30 @@ RenderAdvancedMode (
       BiosStrCat (Tmp, sizeof (Tmp), CsmStr);
       DrawTextClipped (Buf, W, H, &mAuroraFontBody, Vx, Sy + 11 * Step, (PaneX + PaneW - 14) - Vx, T->TextPri, Tmp);
     }
+
+    DrawTextFace (Buf, W, H, &mAuroraFontBody, PaneX + 18, Sy + 12 * Step, T->TextSec, "Thunderbolt / eGPU");
+    {
+      char  IommuStr[32];
+      GetControlValueStr (State, CTRL_SET_TBT_IOMMU, IommuStr, sizeof (IommuStr));
+      BiosFmtU32 (Num, sizeof (Num), State->Info.TbtPortCount);
+      BiosStrCpy (Tmp, sizeof (Tmp), Num);
+      BiosStrCat (Tmp, sizeof (Tmp), " TBT (");
+      BiosFmtU32 (Num, sizeof (Num), (UINT32)(State->Info.TbtMmio64MiB / 1024ULL));
+      BiosStrCat (Tmp, sizeof (Tmp), Num);
+      BiosStrCat (Tmp, sizeof (Tmp), "G BAR) | ");
+      BiosStrCat (Tmp, sizeof (Tmp), IommuStr);
+      BiosStrCat (Tmp, sizeof (Tmp), State->Config.PcieResizableBar ? " | ReBAR ON | " : " | ReBAR OFF | ");
+      BiosStrCat (Tmp, sizeof (Tmp), State->Info.ExternalGpuName);
+      DrawTextClipped (
+        Buf, W, H, &mAuroraFontBody, Vx, Sy + 12 * Step, (PaneX + PaneW - 14) - Vx,
+        State->Info.ExternalGpuFound ? T->Green : T->TextPri, Tmp
+        );
+    }
   } else if (State->ActiveTab == AURORA_TAB_SETTINGS) {
-    FillRect (Buf, W, H, PaneX + 12, 356, PaneW - 24, 1, T->Divider);
-    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 364, T->WarmHi, "CSM Guest Peripherals & Networking");
+    FillRect (Buf, W, H, PaneX + 12, 326, PaneW - 24, 1, T->Divider);
+    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 333, T->WarmHi, "Thunderbolt / PCIe eGPU (IOMMU & ReBAR)");
+    FillRect (Buf, W, H, PaneX + 12, 425, PaneW - 24, 1, T->Divider);
+    DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 432, T->WarmHi, "CSM Guest Peripherals & Networking");
   } else if (State->ActiveTab == AURORA_TAB_BOOT) {
     FillRect (Buf, W, H, PaneX + 12, 488, PaneW - 24, 1, T->Divider);
     DrawTextFace (Buf, W, H, &mAuroraFontBold, PaneX + 16, 495, T->WarmHi, "UEFI Boot Option Priorities (Double-Click to Boot)");

@@ -47,7 +47,7 @@ typedef bool      BOOLEAN;
 #define AURORA_BIOS_CONFIG_VAR_NAME  L"AuroraBiosConfig"
 #define AURORA_BIOS_CONFIG_ESP_PATH  L"\\EFI\\Aurora\\bios.cfg"
 #define AURORA_BIOS_CONFIG_MAGIC     0x41555242u  // 'AURB'
-#define AURORA_BIOS_CONFIG_VERSION   7u
+#define AURORA_BIOS_CONFIG_VERSION   8u
 
 // Aurora CSM UEFI Application FILE_GUID {9B4D7E21-5C3A-4F8B-A2D6-1E9F8C4A02C5}
 #define AURORA_CSM_FILE_GUID_INIT \
@@ -120,6 +120,13 @@ typedef bool      BOOLEAN;
 #define AURORA_THEME_AURORA          0u  // Aurora Logo (Cobalt Sapphire + Sunrise Gold)
 #define AURORA_THEME_ORANGE          1u  // Classic Orange (Original Gigabyte-style)
 #define AURORA_THEME_COUNT           2u
+
+// Thunderbolt / USB4 PCIe IOMMU (dart-apciec) Modes
+#define AURORA_TBT_IOMMU_IDENTITY    0u  // 4-Level 1:1 Identity Map (eGPU Compatible)
+#define AURORA_TBT_IOMMU_STRICT      1u  // Strict Page-Table Translation + Fault Trap
+#define AURORA_TBT_IOMMU_BYPASS      2u  // Hardware Bypass (Falls Back to Identity on M5)
+#define AURORA_TBT_IOMMU_DISABLED    3u  // Disabled (Block Thunderbolt PCIe DMA)
+#define AURORA_TBT_IOMMU_COUNT       4u
 
 // Map AURORA_BIOS_CONFIG.SerialDebugLevel (0..2) to EDK2 DEBUG_* bitmask.
 static inline UINT32
@@ -235,6 +242,9 @@ typedef struct {
   char    ArmPreferredBootLabel[48]; // e.g. Windows Boot Manager (ARM64)
   // UI Theme preference (v7): 0=Aurora (Logo Cobalt/Gold), 1=Classic Orange
   UINT8   UiTheme;
+  // Thunderbolt / PCIe eGPU policies (v8)
+  UINT8   PcieResizableBar;     // 0=Disabled (256 MiB BAR), 1=Enabled (Up to 8+ GiB ReBAR)
+  UINT8   TbtIommuMode;         // 0=DART Identity, 1=Strict, 2=Bypass, 3=Disabled
   UINT32  Crc32;
 } AURORA_BIOS_CONFIG;
 #pragma pack(pop)
@@ -303,6 +313,14 @@ typedef struct {
   BOOLEAN CsmTsoActive;
   BOOLEAN CsmHwMmuSupported;
   UINT32  CsmMaxVcpus;
+  // Thunderbolt / PCIe eGPU & Resizable BAR telemetry
+  UINT32  TbtPortCount;
+  UINT64  TbtMmio64MiB;
+  BOOLEAN ExternalGpuFound;
+  BOOLEAN ExternalGpuRebarSupported;
+  BOOLEAN ExternalGpuRebarActive;
+  UINT32  ExternalGpuRebarMiB;
+  char    ExternalGpuName[48];  // e.g. "AMD Radeon (1002:744C)" or "None Connected"
 } AURORA_BIOS_TELEMETRY;
 
 // Interactive hit-testable UI control rectangle (in logical canvas coordinates)

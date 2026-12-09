@@ -109,9 +109,11 @@ TestConfigAndUi (
   AURORA_BIOS_CONFIG Cfg;
 
   AuroraBiosConfigSetDefaults (&Cfg);
-  assert (Cfg.Version == 7u);
+  assert (Cfg.Version == 8u);
   assert (AuroraBiosConfigValidate (&Cfg));
   assert (Cfg.UiTheme == AURORA_THEME_AURORA);
+  assert (Cfg.PcieResizableBar == 1u);
+  assert (Cfg.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY);
   assert (Cfg.KbdBacklightLevel == 3u);
   assert (Cfg.VirtualizationEnable == 1u);
   assert (Cfg.CsmEnable == 0u);
@@ -176,6 +178,22 @@ TestConfigAndUi (
   AuroraBiosConfigFinalize (&Cfg);
   assert (!AuroraBiosConfigValidate (&Cfg));
   Cfg.UiTheme = AURORA_THEME_AURORA;
+  Cfg.PcieResizableBar = 0u;
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (AuroraBiosConfigValidate (&Cfg));
+  Cfg.PcieResizableBar = 2u;
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  Cfg.PcieResizableBar = 1u;
+  Cfg.TbtIommuMode = AURORA_TBT_IOMMU_STRICT;
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (AuroraBiosConfigValidate (&Cfg));
+  Cfg.TbtIommuMode = AURORA_TBT_IOMMU_COUNT;
+  AuroraBiosConfigFinalize (&Cfg);
+  assert (!AuroraBiosConfigValidate (&Cfg));
+  Cfg.TbtIommuMode = AURORA_TBT_IOMMU_IDENTITY;
   AuroraBiosConfigFinalize (&Cfg);
   assert (AuroraBiosConfigValidate (&Cfg));
 
@@ -199,6 +217,8 @@ TestConfigAndUi (
   S.Info.CsmTsoActive      = TRUE;
   S.Info.CsmHwMmuSupported = TRUE;
   S.Info.CsmMaxVcpus       = 4u;
+  S.Info.TbtPortCount      = 2u;
+  S.Info.TbtMmio64MiB      = 8192ULL;
   S.Info.MtpPacketsRx      = 184u;
   S.Info.MtpKbReports      = 12u;
   S.Info.MtpTpReports      = 148u;
@@ -277,11 +297,15 @@ TestConfigAndUi (
   assert (S.Config.UiTheme == AURORA_THEME_AURORA);
   assert (AuroraBiosCountModified (&S) == 0u);
 
-  // Verify zero control overlap at compact 1280x720 (1x scale) resolution too
+  // Verify zero control overlap at compact 1280x720 (1x scale) across Easy & Settings tab
   {
     AURORA_BIOS_STATE  S720;
     AuroraBiosStateInit (&S720, 1280, 720);
     S720.BootEntryCount = 4u;
+    AuroraBiosBuildLayout (&S720);
+    AssertNoControlOverlap (&S720);
+    S720.Mode      = AURORA_MODE_ADVANCED;
+    S720.ActiveTab = AURORA_TAB_SETTINGS;
     AuroraBiosBuildLayout (&S720);
     AssertNoControlOverlap (&S720);
   }
@@ -318,27 +342,45 @@ TestConfigAndUi (
   AuroraBiosHandleKey (&S, AURORA_KEY_LEFT);
   assert (S.Config.UiTheme == AURORA_THEME_AURORA);
 
-  // Exercise Advanced -> Settings tab (including v6 CSM Guest Peripherals & Networking)
+  // Exercise Advanced -> Settings tab (Thunderbolt IOMMU, PCIe ReBAR, CSM Guest Peripherals)
   S.ActiveTab = AURORA_TAB_SETTINGS;
   AuroraBiosBuildLayout (&S);
   AssertNoControlOverlap (&S);
-  // Rows 5..8 = Intel e1000 NIC (18), CSM PXE (19), Audio (20), USB (21)
-  S.FocusedCtrlIdx = 18; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  // Rows 5..6 = Thunderbolt IOMMU (18), PCIe Resizable BAR (19)
+  assert (S.Config.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY);
+  S.FocusedCtrlIdx = 18;
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.TbtIommuMode == AURORA_TBT_IOMMU_STRICT);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.TbtIommuMode == AURORA_TBT_IOMMU_BYPASS);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.TbtIommuMode == AURORA_TBT_IOMMU_DISABLED);
+  AuroraBiosHandleKey (&S, AURORA_KEY_RIGHT);
+  assert (S.Config.TbtIommuMode == AURORA_TBT_IOMMU_IDENTITY);
+  assert (S.Config.PcieResizableBar == 1u);
+  S.FocusedCtrlIdx = 19;
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.PcieResizableBar == 0u);
+  AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  assert (S.Config.PcieResizableBar == 1u);
+  // Rows 7..10 = Intel e1000 NIC (20), CSM PXE (21), Audio (22), USB (23)
+  S.FocusedCtrlIdx = 20; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmNicEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmNicEnable == 1u);
-  S.FocusedCtrlIdx = 19; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  S.FocusedCtrlIdx = 21; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmPxeEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmPxeEnable == 1u);
-  S.FocusedCtrlIdx = 20; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  S.FocusedCtrlIdx = 22; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmAudioEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmAudioEnable == 1u);
-  S.FocusedCtrlIdx = 21; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
+  S.FocusedCtrlIdx = 23; AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmUsbEnable == 0u);
   AuroraBiosHandleKey (&S, AURORA_KEY_ENTER);
   assert (S.Config.CsmUsbEnable == 1u);
+  S.FocusedCtrlIdx = 18;
   AuroraBiosRender (&S, Fb);
   SavePpm (PreviewDir, "settings_tab.ppm", Fb, S.Width, S.Height);
 

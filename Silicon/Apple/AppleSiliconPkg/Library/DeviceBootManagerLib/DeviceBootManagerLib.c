@@ -33,6 +33,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/SimpleNetwork.h>
 #include <Protocol/TpmPpProtocol.h>
+#include <Protocol/AuroraUsb4Policy.h>
 #include <AuroraCsmPostScreen.h>
 #include "../../Application/AuroraBios/AuroraBiosConfig.h"
 #include "../../Application/AuroraBios/AuroraMtpInput.h"
@@ -1081,7 +1082,19 @@ DeviceBootManagerBeforeConsole (
   HaveBiosCfg = AuroraLoadBiosConfig (&BiosCfg);
   if (HaveBiosCfg) {
     SetDebugPrintErrorLevel (AuroraBiosDebugLevelToMask (BiosCfg.SerialDebugLevel));
+    (VOID)PcdSetBoolS (PcdPcieResizableBarSupport, BiosCfg.PcieResizableBar != 0u);
     (VOID)AuroraKblHwInit (&KblCtx, AuroraBiosKblLevelToPwm (BiosCfg.KbdBacklightLevel));
+    DEBUG ((
+      DEBUG_INIT,
+      "%a: AuroraBios v%u policy applied (ReBAR=%u TbtIommu=%u Dbg=%u)\n",
+      __FUNCTION__,
+      BiosCfg.Version,
+      BiosCfg.PcieResizableBar,
+      BiosCfg.TbtIommuMode,
+      BiosCfg.SerialDebugLevel
+      ));
+  } else {
+    (VOID)PcdSetBoolS (PcdPcieResizableBarSupport, TRUE);
   }
 
   if ((gRT != NULL) && !EFI_ERROR (gRT->GetTime (&RtcNow, NULL))) {
@@ -2471,6 +2484,16 @@ AuroraApplyHardwareAndAcpiPolicies (
 
   AuroraSyncJ813GpuAndDisplayAcpi (&Cfg, AcpiTable, AcpiSdt);
   AuroraApplyPerformanceProfileAcpi (Cfg.PerformanceProfile, AcpiTable, AcpiSdt);
+  (VOID)PcdSetBoolS (PcdPcieResizableBarSupport, Cfg.PcieResizableBar != 0u);
+  {
+    AURORA_USB4_POLICY_PROTOCOL  *Usb4Policy = NULL;
+    if (!EFI_ERROR (gBS->LocateProtocol (&gAuroraUsb4PolicyProtocolGuid, NULL, (VOID **)&Usb4Policy)) &&
+        (Usb4Policy != NULL) &&
+        (Usb4Policy->UpdatePolicy != NULL))
+    {
+      (VOID)Usb4Policy->UpdatePolicy (Usb4Policy, Cfg.TbtIommuMode, Cfg.PcieResizableBar);
+    }
+  }
 }
 
 // Compact 5x7 ASCII font (0x20..0x7E) for the platform-agnostic GOP bottom-left boot prompt.

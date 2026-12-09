@@ -85,6 +85,7 @@
   gEfiPxeBaseCodeProtocolGuid       ## CONSUMES
   gAppleEspNvramProtocolGuid        ## CONSUMES
   gAppleMtpConsoleControlProtocolGuid ## CONSUMES
+  gAuroraUsb4PolicyProtocolGuid     ## CONSUMES
 
 [Pcd]
   gPcBdsPkgTokenSpaceGuid.PcdPowerAndThermalRetries
@@ -102,6 +103,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdDeviceAcpiTableStorageFile
   gAppleSiliconPkgTokenSpaceGuid.PcdSocAcpiTableStorageFile
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile
+  gEfiMdeModulePkgTokenSpaceGuid.PcdPcieResizableBarSupport
 
 [Depex]
   TRUE
