@@ -476,6 +476,23 @@ SelectAndBootDevice (
         ForcedFileSeen = TRUE;
         DEBUG ((DEBUG_INFO, "%a: forced loader boot: %s on the device above\n", __FUNCTION__, OnlyBootFile));
       }
+#ifdef J313_UNIFIED_LOADER_PROBE
+      else if (CompareGuid (ByGuid, &gEfiSimpleFileSystemProtocolGuid)) {
+        CONST CHAR16  *Candidate = NULL;
+        if (FileExistsOnFileSystem (Handles[Index], L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi")) {
+          Candidate = L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
+        } else if (FileExistsOnFileSystem (Handles[Index], L"\\EFI\\BOOT\\BOOTAA64.EFI")) {
+          Candidate = L"\\EFI\\BOOT\\BOOTAA64.EFI";
+        } else if (FileExistsOnFileSystem (Handles[Index], L"\\bootmgfw.efi")) {
+          Candidate = L"\\bootmgfw.efi";
+        }
+        if (Candidate == NULL) {
+          FreePool (TmpStr);
+          continue;
+        }
+        ForcedFilePath = FileDevicePath (Handles[Index], Candidate);
+      }
+#endif
 
       EfiBootManagerInitializeLoadOption (
         &BootOption,
