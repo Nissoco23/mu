@@ -23,6 +23,9 @@
   #EINJ.asl
   DSDT.asl
   MCFG.aslc
+  PBTN.asl
+  SENS.asl
+  SMCG.asl
 
 [Packages]
   ArmPkg/ArmPkg.dec

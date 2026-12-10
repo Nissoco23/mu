@@ -20,6 +20,14 @@
  DefinitionBlock("DSDT.aml", "DSDT", 0x02, "Apple", "J31x", 0x8103) {
     Scope(\_SB) {
         //
+        // AcpiPlatformDxe sets AUSD for Aura's explicit no-USB policy, and sets
+        // X0EN/X1EN from live guest ADT presence (proxy port stays hidden).
+        //
+        Name (AUSD, Zero)
+        Name (X0EN, Zero)
+        Name (X1EN, Zero)
+
+        //
         // Cluster low power states. On T8101/T8103, there are only 2 clusters, the P and E core clusters,
         // so should be easier to track
         //
@@ -181,9 +189,9 @@
                     NonCacheable, ReadWrite,
                     0x0000000000000000,
                     0x23C100000,
-                    0x23C100FFF,
+                    0x23C103FFF,
                     0x0000000000000000,
-                    0x0000000000001000
+                    0x0000000000004000
                 )
                 QWordMemory (
                     ResourceConsumer, PosDecode, MinFixed, MaxFixed,
@@ -202,33 +210,9 @@
             }
         }
 
-        Device(SMC0) {
-            Name(_HID, "NTAS0032")
-            Name(_UID, Zero)
-            Name(_CRS, ResourceTemplate () {
-                QWordMemory (
-                    ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite,
-                    0x0000000000000000,
-                    0x23E400000,
-                    0x23E40BFFF,
-                    0x0000000000000000,
-                    0x000000000000C000
-                )
-                QWordMemory (
-                    ResourceConsumer, PosDecode, MinFixed, MaxFixed,
-                    NonCacheable, ReadWrite,
-                    0x0000000000000000,
-                    0x23FE00000,
-                    0x23FEFFFFF,
-                    0x0000000000000000,
-                    0x0000000000100000
-                )
-            })
-            Method (_STA) {
-                Return (0xF)
-            }
-        }
+        // SMC mailbox + SRAM are owned exclusively by \_SB.SMCG (NTAS0052) in SMCG.asl
+        // so AppleSmcGpio serves AppleSmcBattery (BAT0), AppleSmcButtons (PBTN),
+        // and AppleSmcSensors (SMCS / TZ00..TZ07 / LID0) without a Code 12 conflict.
 
         Device(KBBL) {
             Name(_HID, "NTAS0051")
@@ -247,8 +231,8 @@
                     ResourceConsumer, PosDecode, MinFixed, MaxFixed,
                     NonCacheable, ReadWrite,
                     0x0000000000000000,
-                    0x23B7001D8,
-                    0x23B7001DB,
+                    0x23B7001E0,
+                    0x23B7001E3,
                     0x0000000000000000,
                     0x0000000000000004
                 )
@@ -284,6 +268,9 @@
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 777 }
             })
             Method (_STA) {
+                If (LNot (X0EN)) {
+                    Return (Zero)
+                }
                 Return (0xF)
             }
         }
@@ -305,6 +292,9 @@
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 857 }
             })
             Method (_STA) {
+                If (LNot (X1EN)) {
+                    Return (Zero)
+                }
                 Return (0xF)
             }
         }

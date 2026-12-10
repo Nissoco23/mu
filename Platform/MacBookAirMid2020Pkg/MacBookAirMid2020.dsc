@@ -69,6 +69,7 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPerformDxeBringUp|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleAnsPreserveForOs|TRUE
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|2
+  gAppleSiliconPkgTokenSpaceGuid.PcdAppleUsbDisabledAcpiPolicy|TRUE
 
 [Components.common]
 
